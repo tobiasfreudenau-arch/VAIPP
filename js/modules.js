@@ -405,7 +405,8 @@
         const r = await API.call('startTour', { tour: sel.tour, kennzeichen: sel.fz.kennzeichen, fahrzeugId: sel.fz.id, kmStart: Number(km.km), kmFotoId: km.fotoId, kmBestaetigt: bestaetigt, kmGrund: kmGrund || '', protokollAusstehend: ausstehend.indexOf(sel.fz.id) >= 0,
           warnweste: chk.warnweste, warnwesteGrund: chk.warnwesteGrund || '', schuhe: chk.schuhe, schuheGrund: chk.schuheGrund || '', uniform: chk.uniform, uniformGrund: chk.uniformGrund || '', diad: chk.diad, diadGrund: chk.diadGrund || '', sumup: chk.sumup, sumupGrund: chk.sumupGrund || '' }, { timeout: 90000 });
         hideOverlay(); state.boot = null;
-        const warn = kmHinweisMa(r && r.km);
+        const autoB = (r && r.autoBeendet) || [];
+        const warn = (autoB.length ? '<div class="card danger"><b>⚠️ ' + T('Tour nicht beendet', 'Tour not ended') + '</b><p class="small">' + T('Deine Tour vom ' + autoB.map(x => fmtD(x)).join(', ') + ' wurde nicht beendet und jetzt automatisch geschlossen. Bitte jeden Tag nach der Tour „Tour beenden“ drücken.', 'Your tour of ' + autoB.map(x => fmtD(x)).join(', ') + ' was not ended and has now been closed automatically. Please press “End tour” every day after your tour.') + '</p></div>' : '') + (kmHinweisMa(r && r.km) || '');
         if (warn) { const s = sheet(warn + '<button class="btn" id="kmok">' + T('Verstanden', 'Got it') + '</button>'); $('#kmok', s.el).onclick = () => { s.close(); go('home'); }; }
         else { toast('✓ ' + T('Gute Fahrt!', 'Safe trip!')); go('home'); }
       } catch (e) {

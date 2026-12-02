@@ -445,22 +445,26 @@
   }
 
   // --- Schritt 6: Innenraum & Inventar
-  function stepInterior() {
+  // Innenraumschaden: ab 1.7.9 Beschreibung (mind. 10 Zeichen) und Foto Pflicht
+  const intFehlt = d => !d.innenraumBeschaedigt ? null : (String(d.innenraumText || '').trim().length < 10 ? t('intNeedText') : (!d.innenraumFoto ? t('intNeedPhoto') : null));
+  async function stepInterior() {
     const d = state.draft;
+    const intTile = d.innenraumBeschaedigt ? await photoTile('innenraum', d.innenraumFoto, t('intPhoto'), true) : '';
     INVENTAR.forEach(it => { if (!d.inventar[it[0]]) d.inventar[it[0]] = { soll: it[2], haben: it[2], nr: '' }; });
     const inv = INVENTAR.map(it => { const e = d.inventar[it[0]]; const miss = Number(e.haben) < Number(e.soll); return '<div class="inv-row ' + (miss ? 'missing' : '') + '"><div class="name">' + esc(it[1]) + '<span>' + t('target') + ' ' + esc(e.soll) + (it[0] === 'navi' && e.nr ? ' · Nr. ' + esc(e.nr) : '') + '</span></div><div class="stepper"><button data-inv="' + it[0] + '" data-d="-1">−</button><div class="val">' + esc(e.haben) + '</div><button data-inv="' + it[0] + '" data-d="1">＋</button></div></div>'; }).join('');
-    const body = '<div class="card"><h3>' + t('interiorDamaged') + '</h3><div class="chips two"><button class="chip ' + (!d.innenraumBeschaedigt ? 'on' : '') + '" data-int="0">' + t('no') + '</button><button class="chip red ' + (d.innenraumBeschaedigt ? 'on' : '') + '" data-int="1">' + t('yes') + '</button></div><div id="int-text" class="' + (d.innenraumBeschaedigt ? '' : 'hidden') + '"><label class="lbl">' + t('where') + '</label><input type="text" id="i-text" value="' + esc(d.innenraumText) + '"></div></div>' +
+    const body = '<div class="card"><h3>' + t('interiorDamaged') + '</h3><div class="chips two"><button class="chip ' + (!d.innenraumBeschaedigt ? 'on' : '') + '" data-int="0">' + t('no') + '</button><button class="chip red ' + (d.innenraumBeschaedigt ? 'on' : '') + '" data-int="1">' + t('yes') + '</button></div><div id="int-text" class="' + (d.innenraumBeschaedigt ? '' : 'hidden') + '"><label class="lbl">' + t('where') + '</label><input type="text" id="i-text" value="' + esc(d.innenraumText) + '" placeholder="' + esc(t('intText')) + '"><div class="photo-grid mt">' + intTile + '</div></div></div>' +
       '<div class="card"><h3>' + t('warnLights') + '</h3><div class="chips two"><button class="chip ' + (!d.warnleuchtenJa ? 'on' : '') + '" data-wl="0">' + t('none') + '</button><button class="chip red ' + (d.warnleuchtenJa ? 'on' : '') + '" data-wl="1">' + t('yes') + '</button></div><div id="wl-text" class="' + (d.warnleuchtenJa ? '' : 'hidden') + '"><label class="lbl">' + t('which') + '</label><input type="text" id="w-text" value="' + esc(d.warnleuchten) + '" placeholder="z. B. Motorkontrollleuchte, AdBlue"></div></div>' +
       '<div class="card"><h3>' + t('inventory') + ' (' + t('target') + ' / ' + t('actual') + ')</h3>' + inv + '</div>' +
       '<div class="card"><label class="lbl">' + t('remark') + '</label><textarea id="bem">' + esc(d.bemerkung) + '</textarea></div>';
     render(wizardShell(6, body));
-    $$('[data-int]').forEach(c => c.onclick = () => { d.innenraumBeschaedigt = c.getAttribute('data-int') === '1'; saveDraft(); stepInterior(); });
+    $$('[data-int]').forEach(c => c.onclick = () => { d.innenraumBeschaedigt = c.getAttribute('data-int') === '1'; if (!d.innenraumBeschaedigt) d.innenraumFoto = ''; saveDraft(); stepInterior(); });
+    const intP = $('[data-photo="innenraum"]'); if (intP) intP.onclick = async () => { const id = await takePhoto('sonstiges'); if (id) { d.innenraumFoto = id; await saveDraft(); stepInterior(); } };
     $$('[data-wl]').forEach(c => c.onclick = () => { d.warnleuchtenJa = c.getAttribute('data-wl') === '1'; if (!d.warnleuchtenJa) d.warnleuchten = ''; saveDraft(); stepInterior(); });
     $('#i-text').oninput = e => { d.innenraumText = e.target.value; saveDraft(); };
     $('#w-text').oninput = e => { d.warnleuchten = e.target.value; saveDraft(); };
     $('#bem').oninput = e => { d.bemerkung = e.target.value; saveDraft(); };
     $$('[data-inv]').forEach(b => b.onclick = () => { const k = b.getAttribute('data-inv'); const e = d.inventar[k]; e.haben = Math.max(0, Math.min(9, Number(e.haben) + Number(b.getAttribute('data-d')))); if (e.haben > e.soll) e.soll = e.haben; saveDraft(); stepInterior(); });
-    wizNav(6, () => (d.innenraumBeschaedigt && !d.innenraumText.trim()) ? t('where') : (d.warnleuchtenJa && !d.warnleuchten.trim()) ? t('which') : null);
+    wizNav(6, () => intFehlt(d) ? intFehlt(d) : (d.warnleuchtenJa && !d.warnleuchten.trim()) ? t('which') : null);
   }
 
   // --- Schritt 7: Zusammenfassung
@@ -471,8 +475,9 @@
     if (!d.vonId || !d.anId) miss.push(t('s2'));
     if (!d.km || !d.fotos.tacho) miss.push(t('s3'));
     if (PHOTO_REQ.some(x => !d.fotos[x])) miss.push(t('s4'));
+    if (intFehlt(d)) miss.push(t('s6') + ': ' + intFehlt(d));
     const pend = await API.pendingPhotos(d.clientId);
-    const fotoCount = Object.keys(d.fotos).length + d.extraFotos.length + d.neueSchaeden.filter(n => n.localPhotoId).length;
+    const fotoCount = Object.keys(d.fotos).length + d.extraFotos.length + d.neueSchaeden.filter(n => n.localPhotoId).length + (d.innenraumBeschaedigt && d.innenraumFoto ? 1 : 0);
     const invMiss = INVENTAR.filter(it => d.inventar[it[0]] && Number(d.inventar[it[0]].haben) < Number(d.inventar[it[0]].soll));
     const row = (k, v) => '<tr><th>' + esc(k) + '</th><td>' + v + '</td></tr>';
     const body = '<div class="card"><table class="tbl">' + row(t('plate'), '<b>' + esc(d.kennzeichenAnzeige) + '</b>') + row(t('reason'), esc(ANLASS_TXT[d.anlass])) + row(t('from'), esc(userName(d.vonId))) + row(t('to'), esc(userName(d.anId))) + row(t('km'), esc(d.km) + ' km') + row(t('tank'), esc(d.tank || '–')) +
