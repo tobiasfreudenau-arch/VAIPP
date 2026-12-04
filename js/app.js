@@ -152,6 +152,7 @@
     state.draft = { clientId: uuid(), step: 1, createdAt: new Date().toISOString(), fahrzeugId: '', neuesFahrzeug: null, ctx: null, anlass: 'wechsel', vonId: '', anId: state.user.id, km: '', tank: '', bedingungen: [], fotos: {}, extraFotos: [], neueSchaeden: [], bestaetigteSchaeden: [], inventar: {}, innenraumBeschaedigt: false, innenraumText: '', warnleuchten: '', bemerkung: '', unterschriftVon: '', unterschriftAn: '', abwesend: '' };
     if (opts.fahrzeugId) { state.draft.autoFahrzeug = opts.fahrzeugId; state.draft.anlass = 'wechsel'; }
     if (opts.zurTour) state.draft.zurTour = true;
+    if (opts.rueckgabe) state.draft.rueckgabe = true; // ab 1.8.1: Rückgabe eines Fahrzeugs der anderen Firma nach der Tour
     if (opts.nurSchaden) state.draft.nurSchaden = true; // nur Schaden melden, kein ganzes Protokoll
     go('new');
   }
@@ -225,6 +226,7 @@
     if (lp && lp.anId && lp.anId !== state.user.id) { d.vonId = lp.anId; d.anId = state.user.id; }
     else if (lp && lp.anId === state.user.id) { d.vonId = state.user.id; d.anId = ''; }
     else { d.vonId = 'firma'; d.anId = state.user.id; }
+    if (d.rueckgabe) { d.vonId = state.user.id; d.anId = 'firma'; d.anlass = 'rueckgabe'; }
     if (lp && lp.inventar) { d.inventar = {}; Object.keys(lp.inventar).filter(k => INVENTAR.some(it => it[0] === k)).forEach(k => { d.inventar[k] = { soll: lp.inventar[k].soll, haben: lp.inventar[k].soll, nr: lp.inventar[k].nr || '' }; }); }
     d.bestaetigteSchaeden = [];
     d.step = d.nurSchaden ? 5 : 2; await saveDraft(); viewWizard();

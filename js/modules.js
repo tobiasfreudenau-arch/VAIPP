@@ -173,6 +173,7 @@
     if (draft) html += '<div class="card gold"><h2>' + A.t('draftFound') + '</h2><p class="small muted">' + esc(draft.kennzeichenAnzeige || '–') + ' · ' + A.t('step') + ' ' + (draft.step || 1) + '/8</p><div class="btn-row"><button class="btn" id="cont">' + A.t('continueDraft') + '</button><button class="btn ghost" id="disc">' + A.t('discardDraft') + '</button></div></div>';
     if (NOTI.zeigeFrage()) html += '<div class="card gold" id="noti-card"><h3>🔔 ' + T('Benachrichtigungen einschalten', 'Turn on notifications') + '</h3><p class="small" style="margin:0 0 8px">' + T('Dann meldet sich dein Handy, wenn du ein Übergabeprotokoll bestätigen und unterschreiben musst.', 'Your phone will tell you when you have to confirm and sign a handover protocol.') + '</p><div class="btn-row"><button class="btn small" id="noti-ja">' + T('Einschalten', 'Turn on') + '</button><button class="btn small ghost" id="noti-nein">' + T('Später', 'Later') + '</button></div></div>';
     (b.offeneBestaetigungen || []).forEach(p => { html += '<div class="card danger"><h2>' + A.t('toConfirm') + '</h2><button class="list-item" data-nav="protocol/' + p.id + '"><div class="main"><b>' + esc(p.kennzeichen) + ' · ' + esc(p.nr) + '</b><span>' + fmtDT(p.datum) + ' · ' + esc(p.von) + ' → ' + esc(p.an) + '</span></div><div class="chev">›</div></button></div>'; });
+    html += rueckgabeKarte(b);
     if (nurPark()) html += '<button class="btn big" id="new">⚠️ ' + T('Schaden melden', 'Report damage') + '</button><p class="small muted center" style="margin:6px 0 0">' + T('Schaden am Fahrzeug? Fahrzeug wählen, Fotos machen, Schaden antippen.', 'Damage on a vehicle? Choose vehicle, take photos, tap the damage.') + '</p><div class="gold-line"></div>';
     else html += '<button class="btn big" id="new">＋ ' + A.t('newProtocol') + '</button><div class="gold-line"></div>';
     const tile = (nav, ico, lbl, cnt) => '<button class="tile" data-nav="' + nav + '"><span class="ico">' + ico + '</span>' + lbl + (cnt ? '<span class="cnt badge red">' + cnt + '</span>' : '') + '</button>';
@@ -198,33 +199,19 @@
     $('#new').onclick = async () => { if (draft) { if (!(await confirmDlg(A.t('reallyDiscard')))) return; await A.discardDraft(draft.clientId); } A.startDraft(); };
     if (draft) { $('#cont').onclick = () => { state.draft = draft; go('new'); }; $('#disc').onclick = async () => { if (await confirmDlg(A.t('reallyDiscard'))) { await A.discardDraft(draft.clientId); home(); } }; }
     if ($('#rep-card')) $('#rep-card').onclick = () => { try { localStorage.setItem('vip_dmg_status', 'repariert_gemeldet'); } catch (e) { } go('damages'); };
-    if ($('#fremd-btn')) $('#fremd-btn').onclick = () => fremdeinsatzSheet(home);
+    if ($('#fremd-btn')) $('#fremd-btn').onclick = () => { state.tourModus = 'fremd'; go('tourstart'); };
+    $$('[data-rueck]').forEach(bt => bt.onclick = () => A.startDraft({ fahrzeugId: bt.getAttribute('data-rueck'), rueckgabe: true }));
   }
 
-  /* ---------- Fremdeinsatz (Fahrt für eine andere Firma, z. B. MTL) – ab 1.8.0 ---------- */
-  const fremdKey = () => 'vip_fremd_' + (u().id || '') + '_' + today();
-  const fremdHeute = () => { try { return localStorage.getItem(fremdKey()) || ''; } catch (e) { return ''; } };
+  /* ---------- Fremdeinsatz (Tour für eine andere Firma, z. B. MTL, Bock) – ab 1.8.1 als eigene Tour ---------- */
   function fremdHinweis() {
-    const f = fremdHeute();
-    return f ? '<p class="small mt" style="margin-bottom:0">🚚 ' + T('Heute Fremdeinsatz gemeldet', 'External job reported today') + ': <b>' + esc(f) + '</b></p>'
-      : '<button class="btn small ghost mt" id="fremd-btn" type="button">🚚 ' + T('Heute für eine andere Firma (z. B. MTL)?', 'Working for another company today (e.g. MTL)?') + '</button>';
+    return '<button class="btn small ghost mt" id="fremd-btn" type="button">🚚 ' + T('Heute für eine andere Firma (z. B. MTL, Bock)?', 'Working for another company today (e.g. MTL, Bock)?') + '</button>';
   }
-  function fremdeinsatzSheet(after) {
-    const f = { firma: 'MTL', gebiet: '', kennzeichen: '', bemerkung: '' };
-    const s = sheet('<h2>🚚 ' + T('Einsatz für andere Firma', 'Job for another company') + '</h2><p class="small muted">' + T('Nur wenn du heute nicht für UPS fährst, sondern für eine andere Firma (z. B. MTL). Dann brauchst du heute keine Tour zu starten.', 'Only if you do not drive for UPS today but for another company (e.g. MTL). Then you do not need to start a tour today.') + '</p>' +
-      '<label class="lbl">' + T('Firma', 'Company') + '</label><div class="chips"><button class="chip on" type="button" data-fi="MTL">MTL</button></div><input type="text" id="fe-firma" class="mt" value="MTL" maxlength="80">' +
-      '<label class="lbl">' + T('Gebiet / Tour', 'Area / route') + '</label><input type="text" id="fe-gebiet" placeholder="' + T('z. B. Delitzsch Umland', 'e.g. Delitzsch Umland') + '" maxlength="120">' +
-      '<label class="lbl">' + T('Kennzeichen (nur wenn du eines unserer Fahrzeuge fährst)', 'Plate (only if you drive one of our vehicles)') + '</label><input type="text" id="fe-kz" placeholder="' + T('leer = Fahrzeug der anderen Firma', 'empty = other company\'s vehicle') + '" autocapitalize="characters" maxlength="20">' +
-      '<label class="lbl">' + T('Bemerkung (optional)', 'Note (optional)') + '</label><input type="text" id="fe-bem" maxlength="200">' +
-      '<button class="btn mt" id="fe-ok" type="button">' + T('Fremdeinsatz melden', 'Report external job') + '</button>');
-    $$('[data-fi]', s.el).forEach(c => c.onclick = () => { $('#fe-firma', s.el).value = c.getAttribute('data-fi'); });
-    $('#fe-ok', s.el).onclick = async () => {
-      f.firma = $('#fe-firma', s.el).value.trim(); f.gebiet = $('#fe-gebiet', s.el).value.trim(); f.kennzeichen = $('#fe-kz', s.el).value.trim(); f.bemerkung = $('#fe-bem', s.el).value.trim();
-      if (f.firma.length < 2) return toast(T('Bitte die Firma angeben.', 'Please enter the company.'), true);
-      overlay('…');
-      try { const r = await API.call('meldeFremdeinsatz', f); hideOverlay(); s.close(); try { localStorage.setItem(fremdKey(), r.text || f.firma); } catch (e) { } toast('✓ ' + T('Fremdeinsatz gemeldet', 'External job reported')); if (after) after(); }
-      catch (e) { hideOverlay(); toast(errMsg(e), true); }
-    };
+  function rueckgabeKarte(b) {
+    const l = b.fremdRueckgabe || [];
+    if (!l.length) return '';
+    return '<div class="card danger"><h3>🔁 ' + T('Rückgabe-Protokoll fehlt (Pflicht)', 'Return protocol missing (required)') + '</h3><p class="small" style="margin:0 0 8px">' + T('Nach jeder Tour für eine andere Firma muss das Fahrzeug mit Protokoll zurückgegeben werden. Vorher kannst du keine neue Tour starten.', 'After every tour for another company the vehicle must be returned with a protocol. You cannot start a new tour before that.') + '</p>' +
+      l.map(v => '<button class="btn" data-rueck="' + esc(v.id) + '">📋 ' + T('Rückgabe', 'Return') + ' ' + esc(v.kennzeichen) + (v.firma ? ' (' + esc(v.firma) + ')' : '') + '</button>').join('') + '</div>';
   }
 
   /* ---------- Mein Dienstplan (Woche) ---------- */
@@ -352,6 +339,18 @@
     const chk = {};
     let info = null, infoFor = '';
     const tours = b.touren || [];
+    // ab 1.8.1: Fremdeinsatz – Auswahl bleibt über das Übergabeprotokoll hinweg erhalten
+    let fr = {}; try { fr = JSON.parse(sessionStorage.getItem('vip_fremd_sel') || '{}'); } catch (e) { fr = {}; }
+    if (!nach && !state.tourModus) fr = {};
+    if (state.tourModus) { fr.modus = state.tourModus; state.tourModus = null; }
+    if (tb && tb.firma) Object.assign(fr, { modus: 'fremd', firma: tb.firma, tourId: tb.tourId || fr.tourId || '' });
+    fr.modus = fr.modus || 'ups'; if (fr.firma === undefined) fr.firma = (b.fremdFirmen || ['MTL'])[0]; fr.tourId = fr.tourId || ''; fr.fzId = fr.fzId || '';
+    const frSave = () => { try { sessionStorage.setItem('vip_fremd_sel', JSON.stringify(fr)); } catch (e) { } };
+    const fremdFz = () => (b.fahrzeuge || []).filter(v => v.status === 'fremd');
+    if (fr.modus === 'fremd' && fr.fzId && !sel.fz) sel.fz = fremdFz().find(v => v.id === fr.fzId) || null;
+    if (nach && !sel.fz) sel.fz = fremdFz().find(v => v.id === nach.fahrzeugId) || null;
+    if (!sel.fz && tb && tb.fahrzeugId) sel.fz = fremdFz().find(v => v.id === tb.fahrzeugId) || null;
+    const rueck = b.fremdRueckgabe || [];
     const protokollFehlt = v => !!v && v.fahrerId !== u().id && ausstehend.indexOf(v.id) < 0 && !(tb && tb.fahrzeugId === v.id);
     const loadInfo = async () => {
       if (!sel.fz || infoFor === sel.fz.id) return; infoFor = sel.fz.id; info = null; drawInfo();
@@ -369,25 +368,43 @@
       const y = window.scrollY;
       const offen = (b.nachnahmeOffen || []);
       let html = topbar(T('Tour starten', 'Start tour'), { back: 'home' }) + '<main>';
+      const istFremd = fr.modus === 'fremd';
+      if (rueck.length) html += rueckgabeKarte(b);
+      html += card(T('Für wen fährst du heute?', 'Who are you driving for today?'), '<div class="chips two"><button class="chip ' + (!istFremd ? 'on' : '') + '" data-modus="ups">📦 UPS</button><button class="chip ' + (istFremd ? 'on' : '') + '" data-modus="fremd">🚚 ' + T('Andere Firma', 'Other company') + '</button></div>' +
+        (istFremd ? '<label class="lbl">' + T('Firma (Pflicht)', 'Company (required)') + '</label><div class="chips">' + (b.fremdFirmen || ['MTL', 'Bock']).map(x => '<button class="chip ' + (fr.firma === x ? 'on' : '') + '" data-firma="' + esc(x) + '">' + esc(x) + '</button>').join('') + '</div><input type="text" id="fr-firma" class="mt" value="' + esc(fr.firma) + '" maxlength="80" placeholder="' + T('andere Firma eintippen', 'type another company') + '">' +
+          '<label class="lbl">' + T('Tour-ID (Pflicht)', 'Tour ID (required)') + '</label><input type="text" id="fr-tour" value="' + esc(fr.tourId) + '" maxlength="40" placeholder="' + T('z. B. Tour-Nummer der Firma', 'e.g. the company\'s tour number') + '">' : ''), istFremd && (!fr.firma || !fr.tourId) ? 'gold' : '');
       if (offen.length) html += card('💶 ' + T('Nachnahme noch nicht übergeben', 'Cash not handed over yet'), offen.map(n => '<div style="margin-bottom:6px">' + fmtD(n.datum) + (n.tour ? ' · ' + esc(n.tour) : '') + ': <b style="font-size:20px">' + fmtEur(n.betrag) + '</b></div>').join('') + nnHinweis(), 'danger');
       const f = norm(sel.filter);
       const chips = fzList.filter(v => !f || norm(v.kennzeichen).indexOf(f) >= 0).map(v => '<button class="chip ' + (sel.fz && sel.fz.id === v.id ? 'on' : '') + '" data-fz="' + esc(v.id) + '">' + esc(v.kennzeichen) + '</button>').join('');
       html += card('1 · ' + T('Fahrzeug wählen', 'Choose vehicle'), (plan.kennzeichen ? '<p class="small muted">' + T('Laut Dienstplan', 'Per schedule') + ': <b>' + esc(plan.kennzeichen) + '</b></p>' : '') +
         (fzList.length > 12 ? '<input type="search" id="fzf" value="' + esc(sel.filter) + '" placeholder="' + T('Kennzeichen suchen …', 'Search plate …') + '" autocapitalize="characters">' : '') +
         '<div class="chips mt" style="grid-template-columns:repeat(auto-fill,minmax(104px,1fr))">' + (chips || '<p class="small muted">' + T('Kein Fahrzeug gefunden.', 'No vehicle found.') + '</p>') + '</div>' +
-        '<button type="button" class="btn small secondary mt" id="fzneu">＋ ' + T('Kennzeichen nicht dabei? Neu anlegen', 'Plate missing? Add new') + '</button>', sel.fz ? '' : 'gold');
+        '<button type="button" class="btn small secondary mt" id="fzneu">＋ ' + T('Kennzeichen nicht dabei? Neu anlegen', 'Plate missing? Add new') + '</button>' +
+        (istFremd ? '<div class="card mt' + (sel.fz && sel.fz.status === 'fremd' ? ' gold' : '') + '"><h3>🚚 ' + T('Fahrzeug der anderen Firma', 'Vehicle of the other company') + '</h3>' + (sel.fz && sel.fz.status === 'fremd' ? '<p style="margin:0 0 6px">✓ <b>' + esc(sel.fz.kennzeichen) + '</b></p>' : '') + '<label class="lbl">' + T('Kennzeichen (Pflicht, genau vom Fahrzeug abschreiben)', 'Plate (required, copy exactly)') + '</label><div class="row" style="gap:6px"><input type="text" id="fr-kz" class="grow" placeholder="L-AB 123" autocapitalize="characters" autocomplete="off"><button type="button" class="btn small" id="fr-kz-ok" style="flex:0 0 auto">' + T('Übernehmen', 'Use') + '</button></div><p class="small muted" style="margin:6px 0 0">' + T('Auch für Fahrzeuge der anderen Firma: Übergabeprotokoll mit Fotos und nach der Tour Rückgabe-Protokoll (Pflicht).', 'Also for the other company\'s vehicles: handover protocol with photos and a return protocol after the tour (required).') + '</p></div>' : ''), sel.fz ? '' : 'gold');
       const fehlt = protokollFehlt(sel.fz);
       if (fehlt) html += card('2 · ' + T('Übergabeprotokoll (Pflicht)', 'Handover protocol (required)'), '<p style="margin:0 0 6px">🔁 <b>' + esc(sel.fz.kennzeichen) + '</b> ' + T('ist dir noch nicht zugeordnet', 'is not assigned to you yet') + (sel.fz.fahrer ? ' (' + T('zuletzt', 'last') + ': ' + esc(sel.fz.fahrer) + ')' : '') + '.</p><p class="small muted" style="margin:0 0 10px">' + T('Bevor du losfährst, mach bitte das Übergabeprotokoll – danach geht es automatisch hier weiter.', 'Before you drive off, please complete the handover protocol – you will be brought back here afterwards.') + '</p><button class="btn" id="doprot">📋 ' + T('Übergabeprotokoll jetzt machen', 'Do handover protocol now') + '</button>', 'danger');
       else html += card('2 · ' + T('Kilometerstand (Pflicht)', 'Odometer (required)'), sel.fz ? kmFoto(km, 'ks') + '<div id="kminfo"></div>'
         : '<p class="small muted" style="margin:0">' + T('Bitte zuerst oben das Fahrzeug auswählen – dann wird der Kilometerstand diesem Fahrzeug zugeordnet.', 'Choose the vehicle first – the reading is then assigned to it.') + '</p>', sel.fz && !km.fotoId ? 'gold' : '');
-      html += card('3 · ' + T('Tour', 'Tour'), (plan.tour ? '<p class="small muted">' + T('Laut Dienstplan', 'Per schedule') + ': <b>' + esc(plan.tour) + '</b> ' + esc(plan.area || '') + '</p>' : '') + '<div class="chips" style="grid-template-columns:repeat(auto-fill,minmax(64px,1fr))">' + tours.map(t => '<button class="chip ' + (sel.tour === t.code ? 'on' : '') + '" data-tour="' + esc(t.code) + '">' + esc(t.code) + '</button>').join('') + '</div>');
-      html += card('4 · ' + T('Sicherheits-Check & Ausrüstung (Pflicht)', 'Safety check & equipment (required)'), ynq(chk, 'warnweste', T('Warnweste an?', 'Wearing hi-vis vest?')) + ynq(chk, 'schuhe', T('Arbeitsschuhe an?', 'Wearing safety shoes?')) + ynq(chk, 'uniform', T('Uniform an?', 'Wearing uniform?')) + ynq(chk, 'diad', T('DIAD-Ladegerät dabei?', 'DIAD charger with you?')) + ynq(chk, 'sumup', T('SumUp dabei?', 'SumUp with you?')));
+      if (!istFremd) html += card('3 · ' + T('Tour', 'Tour'), (plan.tour ? '<p class="small muted">' + T('Laut Dienstplan', 'Per schedule') + ': <b>' + esc(plan.tour) + '</b> ' + esc(plan.area || '') + '</p>' : '') + '<div class="chips" style="grid-template-columns:repeat(auto-fill,minmax(64px,1fr))">' + tours.map(t => '<button class="chip ' + (sel.tour === t.code ? 'on' : '') + '" data-tour="' + esc(t.code) + '">' + esc(t.code) + '</button>').join('') + '</div>');
+      if (!istFremd) html += card('4 · ' + T('Sicherheits-Check & Ausrüstung (Pflicht)', 'Safety check & equipment (required)'), ynq(chk, 'warnweste', T('Warnweste an?', 'Wearing hi-vis vest?')) + ynq(chk, 'schuhe', T('Arbeitsschuhe an?', 'Wearing safety shoes?')) + ynq(chk, 'uniform', T('Uniform an?', 'Wearing uniform?')) + ynq(chk, 'diad', T('DIAD-Ladegerät dabei?', 'DIAD charger with you?')) + ynq(chk, 'sumup', T('SumUp dabei?', 'SumUp with you?')));
       html += '<button class="btn' + (fehlt ? ' disabled' : '') + '" id="ok">▶ ' + T('Tour starten', 'Start tour') + '</button></main>';
       render(html); window.scrollTo(0, y);
       $$('[data-fz]').forEach(c => c.onclick = () => { const v = fzList.find(x => x.id === c.getAttribute('data-fz')); if (!sel.fz || sel.fz.id !== v.id) { sel.fz = v; Object.assign(km, { km: '', fotoId: '', fotoUrl: '', ocr: null, manuell: false }); } draw(); });
       $$('[data-tour]').forEach(c => c.onclick = () => { sel.tour = c.getAttribute('data-tour'); draw(); });
+      $$('[data-modus]').forEach(c => c.onclick = () => { fr.modus = c.getAttribute('data-modus'); if (fr.modus === 'ups' && sel.fz && sel.fz.status === 'fremd') { sel.fz = null; fr.fzId = ''; } frSave(); draw(); });
+      $$('[data-firma]').forEach(c => c.onclick = () => { fr.firma = c.getAttribute('data-firma'); frSave(); draw(); });
+      if ($('#fr-firma')) $('#fr-firma').oninput = e => { fr.firma = e.target.value.trim(); frSave(); };
+      if ($('#fr-tour')) $('#fr-tour').oninput = e => { fr.tourId = e.target.value.trim(); frSave(); };
+      if ($('#fr-kz-ok')) $('#fr-kz-ok').onclick = async () => {
+        const kz = $('#fr-kz').value.trim(); if (kz.replace(/[^A-Za-z0-9]/g, '').length < 4) return toast(T('Bitte das Kennzeichen eintragen', 'Enter the plate'), true);
+        if (!fr.firma || fr.firma.length < 2) return toast(T('Bitte zuerst die Firma wählen', 'Choose the company first'), true);
+        overlay('…');
+        try { const v = await API.call('fremdFahrzeug', { kennzeichen: kz, firma: fr.firma }); hideOverlay(); state.boot = null; b = await boot(true); sel.fz = (b.fahrzeuge || []).find(x => x.id === v.id) || v; fr.fzId = sel.fz.id; frSave(); Object.assign(km, { km: '', fotoId: '', fotoUrl: '', ocr: null, manuell: false }); draw(); }
+        catch (e) { hideOverlay(); toast(errMsg(e), true); }
+      };
       if ($('#fzf')) $('#fzf').oninput = e => { sel.filter = e.target.value; const pos = e.target.selectionStart; draw(); const n = $('#fzf'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) { } };
-      if ($('#doprot')) $('#doprot').onclick = () => A.startDraft({ fahrzeugId: sel.fz.id, zurTour: true });
+      if ($('#doprot')) $('#doprot').onclick = () => { if (sel.fz) fr.fzId = sel.fz.status === 'fremd' ? sel.fz.id : ''; frSave(); A.startDraft({ fahrzeugId: sel.fz.id, zurTour: true }); };
+      $$('[data-rueck]').forEach(bt => bt.onclick = () => A.startDraft({ fahrzeugId: bt.getAttribute('data-rueck'), rueckgabe: true }));
       $('#fzneu').onclick = neuesFahrzeug;
       bindKmFoto(km, 'ks', () => sel.fz && sel.fz.id, draw);
       bindYn(chk, draw);
@@ -427,13 +444,20 @@
       if (!sel.fz) return toast(T('Bitte zuerst das Fahrzeug auswählen', 'Choose the vehicle first'), true);
       if (protokollFehlt(sel.fz)) return toast(T('Bitte zuerst das Übergabeprotokoll machen', 'Please complete the handover protocol first'), true);
       if (!bestaetigt && !kmGrund && !(await kmFotoPruefen(km))) return;
-      if (!sel.tour) return toast(T('Bitte Tour wählen', 'Choose a tour'), true);
-      if (!chk.warnweste || !chk.schuhe || !chk.uniform || !chk.diad || !chk.sumup) return toast(T('Bitte den Sicherheits-Check und die Ausrüstung beantworten', 'Please answer the safety check and equipment'), true);
+      const istFremd = fr.modus === 'fremd';
+      if (istFremd && (!fr.firma || fr.firma.length < 2)) return toast(T('Bitte die Firma wählen', 'Choose the company'), true);
+      if (istFremd && !fr.tourId) return toast(T('Bitte die Tour-ID eintragen', 'Enter the tour ID'), true);
+      if (!istFremd && sel.fz.status === 'fremd') return toast(T('Das ist ein Fahrzeug einer anderen Firma – bitte oben „Andere Firma“ wählen', 'This is another company\'s vehicle – choose “Other company”'), true);
+      const rueckAusstehend = rueck.length > 0 && rueck.every(v => ausstehend.indexOf(v.id) >= 0);
+      if (rueck.length && !rueckAusstehend) return toast(T('Bitte zuerst das Rückgabe-Protokoll machen', 'Please do the return protocol first'), true);
+      if (!istFremd && !sel.tour) return toast(T('Bitte Tour wählen', 'Choose a tour'), true);
+      if (!istFremd && (!chk.warnweste || !chk.schuhe || !chk.uniform || !chk.diad || !chk.sumup)) return toast(T('Bitte den Sicherheits-Check und die Ausrüstung beantworten', 'Please answer the safety check and equipment'), true);
       overlay('…');
       try {
-        const r = await API.call('startTour', { tour: sel.tour, kennzeichen: sel.fz.kennzeichen, fahrzeugId: sel.fz.id, kmStart: Number(km.km), kmFotoId: km.fotoId, kmBestaetigt: bestaetigt, kmGrund: kmGrund || '', protokollAusstehend: ausstehend.indexOf(sel.fz.id) >= 0,
+        const fremdDaten = istFremd ? { fremd: true, firma: fr.firma, tourId: fr.tourId } : {};
+        const r = await API.call('startTour', { ...fremdDaten, rueckgabeAusstehend: rueckAusstehend, tour: istFremd ? fr.firma + ' ' + fr.tourId : sel.tour, kennzeichen: sel.fz.kennzeichen, fahrzeugId: sel.fz.id, kmStart: Number(km.km), kmFotoId: km.fotoId, kmBestaetigt: bestaetigt, kmGrund: kmGrund || '', protokollAusstehend: ausstehend.indexOf(sel.fz.id) >= 0,
           warnweste: chk.warnweste, warnwesteGrund: chk.warnwesteGrund || '', schuhe: chk.schuhe, schuheGrund: chk.schuheGrund || '', uniform: chk.uniform, uniformGrund: chk.uniformGrund || '', diad: chk.diad, diadGrund: chk.diadGrund || '', sumup: chk.sumup, sumupGrund: chk.sumupGrund || '' }, { timeout: 90000 });
-        hideOverlay(); state.boot = null;
+        hideOverlay(); state.boot = null; try { sessionStorage.removeItem('vip_fremd_sel'); } catch (e) { }
         const autoB = (r && r.autoBeendet) || [];
         const warn = (autoB.length ? '<div class="card danger"><b>⚠️ ' + T('Tour nicht beendet', 'Tour not ended') + '</b><p class="small">' + T('Deine Tour vom ' + autoB.map(x => fmtD(x)).join(', ') + ' wurde nicht beendet und jetzt automatisch geschlossen. Bitte jeden Tag nach der Tour „Tour beenden“ drücken.', 'Your tour of ' + autoB.map(x => fmtD(x)).join(', ') + ' was not ended and has now been closed automatically. Please press “End tour” every day after your tour.') + '</p></div>' : '') + (kmHinweisMa(r && r.km) || '');
         if (warn) { const s = sheet(warn + '<button class="btn" id="kmok">' + T('Verstanden', 'Got it') + '</button>'); $('#kmok', s.el).onclick = () => { s.close(); go('home'); }; }
@@ -500,6 +524,7 @@
     const plan = (h.plan || []).find(p => p.status === 'tour') || {}; const tb = h.tourbericht || tourHeute(b) || {};
     const fz = (b.fahrzeuge || []).find(v => v.id === tb.fahrzeugId) || null;
     const f = { tour: tb.tourIst || tb.tour || plan.tour || '', kz: tb.kennzeichenIst || tb.kennzeichen || plan.kennzeichen || '', stopps: '', nnKeine: false, nn: [{ betrag: '', art: 'bar' }], bemerkung: '' };
+    const istFremd = !!tb.firma; const fremdFzEnde = !!(fz && fz.status === 'fremd'); // ab 1.8.1
     const km = { km: '', fotoId: '', fotoUrl: '', ocr: null };
     const tourDatum = today(); // Datum mitsenden, damit ein später nachgesendetes Tourende den richtigen Tag trifft
     const nnHint = () => (nnSumme(f.nn, 'bar') > 0 ? nnHinweis() : '') + (nnSumme(f.nn, 'ec') > 0 ? nnEcHinweis() : '');
@@ -509,14 +534,15 @@
       html += card(T('Tour & Fahrzeug', 'Tour & vehicle'), fz ? '<p style="margin:0;font-size:18px"><b>' + esc(f.tour || '–') + '</b> · 🚐 ' + esc(fz.kennzeichen) + (tb.kmStart ? '<span class="small muted"> · Start ' + fmtKm(tb.kmStart) + ' km</span>' : '') + '</p>'
         : '<div class="row"><div class="grow"><label class="lbl">Tour</label><select data-f="tour">' + (b.touren || []).map(t => '<option value="' + esc(t.code) + '" ' + (f.tour === t.code ? 'selected' : '') + '>' + esc(t.code) + '</option>').join('') + '</select></div><div class="grow"><label class="lbl">' + A.t('plate') + '</label><input type="text" data-f="kz" value="' + esc(f.kz) + '" autocapitalize="characters"></div></div>');
       html += card(T('Kilometerstand Ende (Pflicht)', 'Odometer at end (required)'), kmFoto(km, 'ke'), !km.fotoId ? 'gold' : '');
-      html += card(T('Nachnahme (Pflicht)', 'Cash on delivery (required)'), (f.nnKeine ? '' :
+      if (istFremd) html += card(T('Stopps (Pflicht)', 'Stops (required)'), '<label class="lbl">' + T('Anzahl Stopps', 'Number of stops') + '</label><input type="number" inputmode="numeric" min="0" data-f="stopps" value="' + esc(f.stopps) + '" placeholder="0">' + (fremdFzEnde ? '<p class="small danger" style="margin:8px 0 0">🔁 ' + T('Danach direkt das Rückgabe-Protokoll für ', 'Afterwards do the return protocol for ') + '<b>' + esc(fz.kennzeichen) + '</b> ' + T('machen (Pflicht).', '(required).') + '</p>' : ''), f.stopps === '' ? 'gold' : '');
+      if (!istFremd) html += card(T('Nachnahme (Pflicht)', 'Cash on delivery (required)'), (f.nnKeine ? '' :
         f.nn.map((p, i) => '<label class="lbl">' + T('Nachnahme', 'Cash on delivery') + (f.nn.length > 1 ? ' ' + (i + 1) : '') + ' (€)</label><div class="row" style="gap:6px;align-items:center"><input type="text" inputmode="decimal" class="grow" data-nnb="' + i + '" value="' + esc(p.betrag) + '" placeholder="0,00">' +
           '<button type="button" class="chip' + (p.art === 'bar' ? ' on' : '') + '" data-nnart="' + i + ':bar" style="flex:0 0 auto">💶 ' + T('Bar', 'Cash') + '</button><button type="button" class="chip' + (p.art === 'ec' ? ' on' : '') + '" data-nnart="' + i + ':ec" style="flex:0 0 auto">💳 EC</button>' +
           (f.nn.length > 1 ? '<button type="button" class="btn small danger" data-nnrm="' + i + '" style="flex:0 0 auto">✕</button>' : '') + '</div>').join('') +
         '<button type="button" class="btn ghost mt" id="nnplus">+ ' + T('Weitere Nachnahme', 'Add another') + '</button>') +
         '<button type="button" class="chip mt' + (f.nnKeine ? ' on' : '') + '" id="nn0" style="width:100%">' + T('Keine Nachnahme heute (0 €)', 'No cash today (0 €)') + '</button>' +
         '<div id="nn-hint">' + (f.nnKeine ? '' : nnHint()) + '</div>');
-      html += card(T('Abschluss (Pflicht)', 'Wrap-up (required)'), ynq(f, 'fahrtenbuch', T('Fahrtenbuch ausgefüllt?', 'Logbook filled in?')) + ynq(f, 'sauber', T('Fahrzeug sauber / Müll entfernt?', 'Vehicle clean / rubbish removed?')) +
+      html += card(T('Abschluss (Pflicht)', 'Wrap-up (required)'), (fremdFzEnde ? '' : ynq(f, 'fahrtenbuch', T('Fahrtenbuch ausgefüllt?', 'Logbook filled in?'))) + ynq(f, 'sauber', T('Fahrzeug sauber / Müll entfernt?', 'Vehicle clean / rubbish removed?')) +
         ynq(f, 'neueSchaeden', T('Neue Schäden?', 'New damage?'), { redJa: true, whyJa: T('Was ist passiert? (optional)', 'What happened? (optional)'), hint: '⚠️ ' + T('Freiwillig gemeldete Schäden: nur die Selbstbeteiligung der Versicherung. Schäden, die erst durch unsere Auswertung festgestellt werden: 100 € Strafaufschlag und Abmahnung.', 'Damage reported voluntarily: only the insurance deductible. Damage found later by our checks: €100 penalty and a formal warning.') }));
       html += card('', '<label class="lbl">' + A.t('remark') + '</label><textarea data-f="bemerkung">' + esc(f.bemerkung) + '</textarea>');
       html += '<button class="btn" id="ok">■ ' + T('Tour beenden & melden', 'End tour & report') + '</button></main>';
@@ -526,7 +552,7 @@
       $$('[data-nnart]').forEach(el => el.onclick = () => { const [i, art] = el.getAttribute('data-nnart').split(':'); f.nn[Number(i)].art = art; draw(); });
       $$('[data-nnrm]').forEach(el => el.onclick = () => { f.nn.splice(Number(el.getAttribute('data-nnrm')), 1); draw(); });
       if ($('#nnplus')) $('#nnplus').onclick = () => { f.nn.push({ betrag: '', art: 'bar' }); draw(); const l = $$('[data-nnb]'); if (l.length) l[l.length - 1].focus(); };
-      $('#nn0').onclick = () => { f.nnKeine = !f.nnKeine; if (!f.nnKeine && !f.nn.length) f.nn = [{ betrag: '', art: 'bar' }]; draw(); };
+      if ($('#nn0')) $('#nn0').onclick = () => { f.nnKeine = !f.nnKeine; if (!f.nnKeine && !f.nn.length) f.nn = [{ betrag: '', art: 'bar' }]; draw(); };
       bindKmFoto(km, 'ke', () => fz ? fz.id : ((b.fahrzeuge || []).find(v => norm(v.kennzeichen) === norm(f.kz)) || {}).id, draw);
       bindYn(f, draw);
       $('#ok').onclick = submit;
@@ -534,12 +560,13 @@
     const submit = async () => {
       if (!(await kmFotoPruefen(km))) return;
       const posten = f.nnKeine ? [] : f.nn.map(p => ({ betrag: Math.round(nnZahl(p.betrag) * 100) / 100, art: p.art === 'ec' ? 'ec' : 'bar', leer: String(p.betrag).trim() === '' }));
+      if (istFremd) { f.nnKeine = true; posten.length = 0; if (String(f.stopps).trim() === '' || isNaN(Number(f.stopps)) || Number(f.stopps) < 0) return toast(T('Bitte die Anzahl Stopps eintragen', 'Enter the number of stops'), true); }
       if (!f.nnKeine && (!posten.length || posten.some(p => p.leer || isNaN(p.betrag) || p.betrag <= 0))) return toast(T('Bitte jeden Nachnahmebetrag eintragen (Bar oder EC) – oder „Keine Nachnahme heute“ wählen', 'Enter each cash amount (cash or card) – or choose “No cash today”'), true);
       const betragBar = nnSumme(posten, 'bar'), betrag = Math.round(posten.reduce((a, p) => a + p.betrag, 0) * 100) / 100;
-      if (!f.fahrtenbuch || !f.sauber || !f.neueSchaeden) return toast(T('Bitte alle Ja/Nein-Fragen beantworten', 'Please answer all yes/no questions'), true);
+      if ((!f.fahrtenbuch && !fremdFzEnde) || !f.sauber || !f.neueSchaeden) return toast(T('Bitte alle Ja/Nein-Fragen beantworten', 'Please answer all yes/no questions'), true);
       const v = fz || (b.fahrzeuge || []).find(x => norm(x.kennzeichen) === norm(f.kz));
       const payload = { datum: tourDatum, tour: f.tour, kennzeichen: f.kz, fahrzeugId: v ? v.id : '', kmEnde: Number(km.km), kmFotoId: km.fotoId, nachnahme: betrag, nachnahmen: posten.map(p => ({ betrag: p.betrag, art: p.art })),
-        fahrtenbuch: f.fahrtenbuch, fahrtenbuchGrund: f.fahrtenbuchGrund || '', sauber: f.sauber, sauberGrund: f.sauberGrund || '', neueSchaeden: f.neueSchaeden, schadenGrund: f.neueSchaedenGrund || '', bemerkung: f.bemerkung };
+        fahrtenbuch: fremdFzEnde ? '' : f.fahrtenbuch, fahrtenbuchGrund: f.fahrtenbuchGrund || '', stopps: istFremd ? Number(f.stopps) : '', sauber: f.sauber, sauberGrund: f.sauberGrund || '', neueSchaeden: f.neueSchaeden, schadenGrund: f.neueSchaedenGrund || '', bemerkung: f.bemerkung };
       const senden = async extra => {
         overlay('…');
         try {
@@ -550,6 +577,7 @@
             (r.kmAuffaellig ? '<p class="small danger">' + esc(r.kmAuffaellig) + '</p>' : '') + '</div>' +
             (f.neueSchaeden === 'ja' && v ? '<button class="btn" id="np">⚠️ ' + T('Schaden jetzt melden (Stelle + Foto)', 'Report the damage now (spot + photo)') + '</button>' : '') + '<button class="btn ghost mt" data-nav="home">' + A.t('home') + '</button></main>');
           if ($('#np')) $('#np').onclick = () => A.startDraft({ fahrzeugId: v.id, nurSchaden: true });
+          if (r.rueckgabeNoetig) { const s = sheet('<h2>🔁 ' + T('Rückgabe-Protokoll (Pflicht)', 'Return protocol (required)') + '</h2><p>' + T('Bitte jetzt das Fahrzeug ', 'Please now return the vehicle ') + '<b>' + esc(r.rueckgabeNoetig.kennzeichen) + '</b>' + T(' mit Protokoll an die Firma zurückgeben (Fotos, km, Unterschrift). Ohne Rückgabe kannst du keine neue Tour starten.', ' to the company with a protocol (photos, km, signature). Without it you cannot start a new tour.') + '</p><button class="btn" id="rg-ok">📋 ' + T('Rückgabe-Protokoll jetzt machen', 'Do the return protocol now') + '</button>'); $('#rg-ok', s.el).onclick = () => { s.close(); A.startDraft({ fahrzeugId: r.rueckgabeNoetig.id, rueckgabe: true }); }; }
           return true;
         } catch (e) {
           hideOverlay();
@@ -608,13 +636,14 @@
     let html = topbar(T('Tagesbericht', 'Daily report'), { back: 'home' }) + '<main><div class="row"><button class="btn small ghost" data-nav="tagesbericht/' + addDays(datum, -1) + '">‹</button><div class="grow center"><b>' + fmtShort(datum) + '</b></div><button class="btn small ghost" data-nav="tagesbericht/' + addDays(datum, 1) + '">›</button></div>';
     html += '<div class="kpi mt"><div class="card"><div class="num">' + s.beendet + '/' + s.touren + '</div><div class="lbl">' + T('gemeldet', 'reported') + '</div></div><div class="card"><div class="num ' + (s.fehlt ? 'danger' : '') + '">' + s.fehlt + '</div><div class="lbl">' + T('ohne Meldung', 'missing') + '</div></div><div class="card"><div class="num ' + (s.abweichungen ? 'danger' : '') + '">' + s.abweichungen + '</div><div class="lbl">' + T('Abweichungen', 'Deviations') + '</div></div><div class="card"><div class="num ' + (s.neueSchaeden ? 'danger' : '') + '">' + s.neueSchaeden + '</div><div class="lbl">' + T('neue Schäden', 'new damages') + '</div></div></div>';
     if (b.dienstplanAktiv && !b.planVorhanden) html += '<div class="card danger mt">' + T('Für diesen Tag wurde keine DPL-Datei eingelesen.', 'No DPL file imported for this day.') + ' <button class="btn small secondary" id="imp">' + T('Jetzt einlesen', 'Import now') + '</button></div>';
-    html += '<div class="card mt"><h3>' + T('Touren', 'Tours') + '</h3>' + (b.zeilen.map(z => { const r = z.bericht || {}; return '<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row"><span class="badge">' + esc(z.tour) + '</span><b class="grow">' + esc(z.fahrer) + '</b><span class="badge ' + (z.status === 'beendet' ? 'green' : z.status === 'gestartet' ? '' : 'red') + '">' + (z.status === 'fehlt' ? T('keine Meldung', 'missing') : esc(z.status)) + '</span></div><div class="small muted">' + esc(r.kennzeichenIst || z.kennzeichenPlan || '–') + ' · ' + esc(r.startIst || z.startPlan || '–') + (r.endeIst ? '–' + esc(r.endeIst) : '') + (r.kmEnde ? ' · ' + esc(r.kmEnde) + ' km' : '') + (r.sauber === 'nein' ? ' · <span class="danger">nicht sauber</span>' : '') + (r.neueSchaeden === 'ja' ? ' · <span class="danger">Schaden: ' + esc(r.schadenHinweis || '') + '</span>' : '') + (r.fahrtenbuch === 'nein' ? ' · <span class="danger">kein Fahrtenbuch</span>' : '') + (r.tankenLiter ? ' · ⛽ ' + esc(r.tankenLiter) + ' l' : '') + '</div>' + (r.abweichungen && r.abweichungen.length ? '<div class="small danger">' + r.abweichungen.map(esc).join('<br>') + '</div>' : '') + (r.bemerkung ? '<div class="small muted">„' + esc(r.bemerkung) + '“</div>' : '') + '</div>'; }).join('') || '<p class="muted small">–</p>') + '</div>';
+    html += '<div class="card mt"><h3>' + T('Touren', 'Tours') + '</h3>' + (b.zeilen.map(z => { const r = z.bericht || {}; return '<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row"><span class="badge">' + esc(z.tour) + '</span><b class="grow">' + esc(z.fahrer) + '</b><span class="badge ' + (z.status === 'beendet' ? 'green' : z.status === 'gestartet' ? '' : 'red') + '">' + (z.status === 'fehlt' ? T('keine Meldung', 'missing') : esc(z.status)) + '</span>' + (A.isAdmin() && r.id ? '<button class="btn small ghost" data-tbdel="' + esc(r.id) + '" data-tbname="' + esc(z.fahrer + ' ' + (r.tourIst || z.tour || '')) + '" style="flex:0 0 auto;min-height:32px;padding:2px 10px" title="' + T('Tour löschen', 'Delete tour') + '">🗑</button>' : '') + '</div><div class="small muted">' + esc(r.kennzeichenIst || z.kennzeichenPlan || '–') + ' · ' + esc(r.startIst || z.startPlan || '–') + (r.endeIst ? '–' + esc(r.endeIst) : '') + (r.kmEnde ? ' · ' + esc(r.kmEnde) + ' km' : '') + (r.sauber === 'nein' ? ' · <span class="danger">nicht sauber</span>' : '') + (r.neueSchaeden === 'ja' ? ' · <span class="danger">Schaden: ' + esc(r.schadenHinweis || '') + '</span>' : '') + (r.fahrtenbuch === 'nein' ? ' · <span class="danger">kein Fahrtenbuch</span>' : '') + (r.tankenLiter ? ' · ⛽ ' + esc(r.tankenLiter) + ' l' : '') + '</div>' + (r.abweichungen && r.abweichungen.length ? '<div class="small danger">' + r.abweichungen.map(esc).join('<br>') + '</div>' : '') + (r.bemerkung ? '<div class="small muted">„' + esc(r.bemerkung) + '“</div>' : '') + '</div>'; }).join('') || '<p class="muted small">–</p>') + '</div>';
     if (b.abwesend.length) html += card(T('Abwesend', 'Absent'), b.abwesend.map(a => '<span class="badge grey" style="margin:2px">' + esc(a.name) + ' · ' + esc(a.typText) + '</span>').join(''));
     if (b.parkplatz.length) html += card('Parkplatz', b.parkplatz.map(p => '<span class="badge grey" style="margin:2px">' + esc(p.name) + ': ' + esc(p.code || p.status) + '</span>').join(''));
     html += '<div class="card"><div class="row wrap"><button class="btn small secondary" id="send">✉︎ ' + T('Bericht jetzt mailen', 'Mail report now') + '</button>' + (b.dienstplanAktiv ? '<button class="btn small ghost" id="imp2">↻ DPL ' + T('einlesen', 'import') + '</button>' : '') + '</div></div></main>';
     render(html);
     const imp = async () => { overlay('…'); try { const r = await API.call('importDienstplan', {}); hideOverlay(); toast((Array.isArray(r) ? r.length : 0) + ' ' + T('Datei(en) eingelesen', 'file(s) imported')); viewTagesbericht(datum); } catch (e) { hideOverlay(); toast(errMsg(e), true); } };
     if ($('#imp')) $('#imp').onclick = imp; if ($('#imp2')) $('#imp2').onclick = imp;
+    $$('[data-tbdel]').forEach(bt => bt.onclick = async () => { if (!(await confirmDlg(T('Tour wirklich löschen?', 'Really delete this tour?') + '\n' + bt.getAttribute('data-tbname') + '\n' + T('(Tourbericht + km-Einträge von Start/Ende; landet im Papierkorb der Tabelle)', '(tour report + odometer entries; moved to the sheet\'s recycle bin)')))) return; overlay('…'); try { await API.call('adminDeleteTour', { id: bt.getAttribute('data-tbdel') }); hideOverlay(); toast('✓ ' + T('Tour gelöscht', 'Tour deleted')); viewTagesbericht(arg); } catch (e) { hideOverlay(); toast(errMsg(e), true); } });
     $('#send').onclick = async () => { overlay('…'); try { const r = await API.call('sendTagesbericht', { datum }); hideOverlay(); toast('✓ ' + r.gesendetAn.length + ' Empfänger'); } catch (e) { hideOverlay(); toast(errMsg(e), true); } };
   }
 
