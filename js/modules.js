@@ -7,7 +7,7 @@
   const de = I18N.lang !== 'en';
   const T = (d, e) => de ? d : (e || d);
   const GRP = { management: { de: 'Management', col: '#D0C090', txt: '#0A0A08' }, parkplatz: { de: 'Parkplatz', col: '#F2D24B', txt: '#0A0A08' }, ups: { de: 'UPS', col: '#4FA3E0', txt: '#06121c' }, beide: { de: 'UPS + Parkplatz', col: '#4CC46A', txt: '#05210d' } };
-  const TYP = { urlaub: 'Urlaub', krank: 'Krank', kindkrank: 'Kind krank', elternzeit: 'Elternzeit', frei: 'Frei', sonderurlaub: 'Sonderurlaub', ueberstunden: 'Überstundenausgleich', unbezahlt: 'Unbezahlt', sonstiges: 'Sonstiges' };
+  const TYP = { urlaub: 'Urlaub', krank: 'Krank', kindkrank: 'Kind krank', elternzeit: 'Elternzeit', frei: 'Frei', sonderurlaub: 'Sonderurlaub', ueberstunden: 'Überstundenausgleich', unbezahlt: 'Unbezahlt', fremdeinsatz: 'Fremdeinsatz (andere Firma)', sonstiges: 'Sonstiges' };
   const STATUS_TXT = { tour: 'Tour', dienst: 'Dienst', urlaub: 'Urlaub', krank: 'Krank', kindkrank: 'Kind krank', frei: 'Frei', sonderurlaub: 'Sonderurlaub', buero: 'Büro', ueberhang: 'Überhang', ups: 'UPS', springer: 'Springer', elternzeit: 'Elternzeit', sonstiges: '' };
   const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
   const MON = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -160,13 +160,13 @@
       heute += '<div class="small mt" style="border-top:1px solid var(--line);padding-top:8px"><span class="muted">' + T('Morgen', 'Tomorrow') + ' · ' + fmtShort(m.datum) + ':</span> ' + mtxt + '</div>';
     }
     const locked = !!b.gesperrt;
-    if (!locked && !nurPark() && (canUps() || canPark())) html += '<div class="card gold"><h3>' + T('Heute', 'Today') + ' · ' + fmtShort(h.datum || today()) + '</h3>' + heute + (canUps() && !h.abwesenheit ? '<div class="btn-row mt">' + (!tb || tb.status !== 'beendet' ? '<button class="btn ' + (tb ? 'secondary' : '') + '" data-nav="tourstart">▶ ' + T('Tour starten', 'Start tour') + '</button>' : '') + '<button class="btn ' + (tb && tb.status === 'beendet' ? 'ghost' : 'secondary') + '" data-nav="tourende">■ ' + T('Tour beenden', 'End tour') + '</button></div>' : '') + '</div>';
+    if (!locked && !nurPark() && (canUps() || canPark())) html += '<div class="card gold"><h3>' + T('Heute', 'Today') + ' · ' + fmtShort(h.datum || today()) + '</h3>' + heute + (canUps() && !h.abwesenheit ? '<div class="btn-row mt">' + (!tb || tb.status !== 'beendet' ? '<button class="btn ' + (tb ? 'secondary' : '') + '" data-nav="tourstart">▶ ' + T('Tour starten', 'Start tour') + '</button>' : '') + '<button class="btn ' + (tb && tb.status === 'beendet' ? 'ghost' : 'secondary') + '" data-nav="tourende">■ ' + T('Tour beenden', 'End tour') + '</button></div>' + (!tb ? fremdHinweis() : '') : '') + '</div>';
     if (locked && canUps()) {
       const th = tourHeute(b);
       html += '<div class="card gold"><h3>' + T('Heute', 'Today') + ' · ' + fmtShort(today()) + '</h3>' + (th && th.kmStart
         ? (th.status === 'beendet' ? '<p style="margin:0">✓ ' + T('Tour beendet', 'Tour finished') + ': <b>' + esc(th.tour || '') + '</b> · 🚐 ' + esc(th.kennzeichen || '') + '</p>'
           : '<p style="margin:0">✓ ' + T('Tour gestartet', 'Tour started') + ': <b>' + esc(th.tour || '') + '</b> · 🚐 ' + esc(th.kennzeichen || '') + ' · ' + fmtKm(th.kmStart) + ' km</p><div class="btn-row mt"><button class="btn" data-nav="tourende">■ ' + T('Tour beenden', 'End tour') + '</button><button class="btn secondary" data-nav="tourstart">' + T('Fahrzeug / km ändern', 'Change vehicle / km') + '</button></div>')
-        : '<p class="small muted" style="margin:0 0 8px">' + T('Vor Fahrtbeginn: Fahrzeug wählen und Kilometerstand eintragen.', 'Before driving: choose the vehicle and enter the odometer reading.') + '</p><button class="btn" data-nav="tourstart">▶ ' + T('Tour starten', 'Start tour') + '</button>') + '</div>';
+        : '<p class="small muted" style="margin:0 0 8px">' + T('Vor Fahrtbeginn: Fahrzeug wählen und Kilometerstand eintragen.', 'Before driving: choose the vehicle and enter the odometer reading.') + '</p><button class="btn" data-nav="tourstart">▶ ' + T('Tour starten', 'Start tour') + '</button>' + fremdHinweis()) + '</div>';
     }
     if (mgmt() && b.km && b.km.warnungen) html += '<button class="card danger kmalert" data-nav="kilometer" style="display:block;width:100%;text-align:left"><h3>🛣️ ' + T('Kilometer', 'Mileage') + ': ' + b.km.warnungen + ' ' + T('Fahrzeug' + (b.km.warnungen === 1 ? '' : 'e') + ' kritisch', 'critical') + '</h3>' + b.km.fahrzeuge.map(k => '<div class="small">' + esc(k.kennzeichen) + ' – ' + fmtKm(k.gefahren) + ' / ' + fmtKm(k.limit) + ' km · ' + esc(k.statusText) + (k.prognose != null ? ' (' + T('Prognose', 'forecast') + ' ' + fmtKm(k.prognose) + ')' : '') + '</div>').join('') + (b.km.tausch ? '<div class="small mt"><b>🔁 ' + b.km.tausch + ' ' + T('Tauschvorschlag' + (b.km.tausch === 1 ? '' : 'e') + ' ansehen ›', 'swap suggestion(s) ›') + '</b></div>' : '') + '</button>';
     if (outbox.length) html += '<div class="card gold"><h2>' + A.t('pending') + ' (' + outbox.length + ')</h2><p class="small muted">' + A.t('pendingHint') + '</p></div>';
@@ -179,6 +179,7 @@
     const soon = (ico, lbl) => '<button class="tile soon" type="button" aria-disabled="true"><span class="ico">' + ico + '</span>' + lbl + '<span class="soon-badge">' + T('Kommt bald', 'Coming soon') + '</span></button>';
     if ((b.nachnahmeOffen || []).length) html += '<div class="card danger"><h3>💶 ' + T('Nachnahme noch übergeben', 'Cash still to hand over') + '</h3><p class="small" style="margin:0">' + b.nachnahmeOffen.map(n => fmtD(n.datum) + ': <b>' + fmtEur(n.betrag) + '</b>').join(' · ') + '</p>' + nnHinweis() + '</div>';
     const zuB = b.nachnahmeZuBestaetigen || [];
+    if (mgmt() && b.reparaturenZuBestaetigen) html += '<button class="card gold" id="rep-card" style="display:block;width:100%;text-align:left"><h3>🔧 ' + b.reparaturenZuBestaetigen + ' ' + T(b.reparaturenZuBestaetigen === 1 ? 'Reparatur zu bestätigen' : 'Reparaturen zu bestätigen', 'repair(s) to confirm') + ' ›</h3><p class="small" style="margin:0">' + T('Von Fahrern als repariert gemeldet – bitte prüfen.', 'Reported as repaired by drivers – please check.') + '</p></button>';
     if (zuB.length) html += '<button class="card gold" data-nav="nachnahmen" style="display:block;width:100%;text-align:left"><h3>💶 ' + zuB.length + ' ' + T(zuB.length === 1 ? 'Nachnahme zu bestätigen' : 'Nachnahmen zu bestätigen', 'cash handover(s) to confirm') + ' ›</h3><p class="small" style="margin:0">' + zuB.slice(0, 4).map(n => esc(n.name) + ' ' + fmtEur(n.betrag)).join(' · ') + (zuB.length > 4 ? ' …' : '') + '</p></button>';
     const nnTile = b.nachnahmeEmpfaenger ? tile('nachnahmen', '💶', T('Nachnahmen', 'Cash on delivery'), zuB.length) : '';
     if (nurPark()) html += '<div class="menu">' + nnTile + tile('urlaub', '🏖️', T('Urlaub beantragen', 'Request vacation')) + tile('protocols', '📋', T('Meine Schadenmeldungen', 'My damage reports'));
@@ -196,6 +197,34 @@
     if (!stale) NOTI.melden(b.offeneBestaetigungen, true);
     $('#new').onclick = async () => { if (draft) { if (!(await confirmDlg(A.t('reallyDiscard')))) return; await A.discardDraft(draft.clientId); } A.startDraft(); };
     if (draft) { $('#cont').onclick = () => { state.draft = draft; go('new'); }; $('#disc').onclick = async () => { if (await confirmDlg(A.t('reallyDiscard'))) { await A.discardDraft(draft.clientId); home(); } }; }
+    if ($('#rep-card')) $('#rep-card').onclick = () => { try { localStorage.setItem('vip_dmg_status', 'repariert_gemeldet'); } catch (e) { } go('damages'); };
+    if ($('#fremd-btn')) $('#fremd-btn').onclick = () => fremdeinsatzSheet(home);
+  }
+
+  /* ---------- Fremdeinsatz (Fahrt für eine andere Firma, z. B. MTL) – ab 1.8.0 ---------- */
+  const fremdKey = () => 'vip_fremd_' + (u().id || '') + '_' + today();
+  const fremdHeute = () => { try { return localStorage.getItem(fremdKey()) || ''; } catch (e) { return ''; } };
+  function fremdHinweis() {
+    const f = fremdHeute();
+    return f ? '<p class="small mt" style="margin-bottom:0">🚚 ' + T('Heute Fremdeinsatz gemeldet', 'External job reported today') + ': <b>' + esc(f) + '</b></p>'
+      : '<button class="btn small ghost mt" id="fremd-btn" type="button">🚚 ' + T('Heute für eine andere Firma (z. B. MTL)?', 'Working for another company today (e.g. MTL)?') + '</button>';
+  }
+  function fremdeinsatzSheet(after) {
+    const f = { firma: 'MTL', gebiet: '', kennzeichen: '', bemerkung: '' };
+    const s = sheet('<h2>🚚 ' + T('Einsatz für andere Firma', 'Job for another company') + '</h2><p class="small muted">' + T('Nur wenn du heute nicht für UPS fährst, sondern für eine andere Firma (z. B. MTL). Dann brauchst du heute keine Tour zu starten.', 'Only if you do not drive for UPS today but for another company (e.g. MTL). Then you do not need to start a tour today.') + '</p>' +
+      '<label class="lbl">' + T('Firma', 'Company') + '</label><div class="chips"><button class="chip on" type="button" data-fi="MTL">MTL</button></div><input type="text" id="fe-firma" class="mt" value="MTL" maxlength="80">' +
+      '<label class="lbl">' + T('Gebiet / Tour', 'Area / route') + '</label><input type="text" id="fe-gebiet" placeholder="' + T('z. B. Delitzsch Umland', 'e.g. Delitzsch Umland') + '" maxlength="120">' +
+      '<label class="lbl">' + T('Kennzeichen (nur wenn du eines unserer Fahrzeuge fährst)', 'Plate (only if you drive one of our vehicles)') + '</label><input type="text" id="fe-kz" placeholder="' + T('leer = Fahrzeug der anderen Firma', 'empty = other company\'s vehicle') + '" autocapitalize="characters" maxlength="20">' +
+      '<label class="lbl">' + T('Bemerkung (optional)', 'Note (optional)') + '</label><input type="text" id="fe-bem" maxlength="200">' +
+      '<button class="btn mt" id="fe-ok" type="button">' + T('Fremdeinsatz melden', 'Report external job') + '</button>');
+    $$('[data-fi]', s.el).forEach(c => c.onclick = () => { $('#fe-firma', s.el).value = c.getAttribute('data-fi'); });
+    $('#fe-ok', s.el).onclick = async () => {
+      f.firma = $('#fe-firma', s.el).value.trim(); f.gebiet = $('#fe-gebiet', s.el).value.trim(); f.kennzeichen = $('#fe-kz', s.el).value.trim(); f.bemerkung = $('#fe-bem', s.el).value.trim();
+      if (f.firma.length < 2) return toast(T('Bitte die Firma angeben.', 'Please enter the company.'), true);
+      overlay('…');
+      try { const r = await API.call('meldeFremdeinsatz', f); hideOverlay(); s.close(); try { localStorage.setItem(fremdKey(), r.text || f.firma); } catch (e) { } toast('✓ ' + T('Fremdeinsatz gemeldet', 'External job reported')); if (after) after(); }
+      catch (e) { hideOverlay(); toast(errMsg(e), true); }
+    };
   }
 
   /* ---------- Mein Dienstplan (Woche) ---------- */
