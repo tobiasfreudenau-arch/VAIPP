@@ -163,7 +163,7 @@
     if (!locked && !nurPark() && (canUps() || canPark())) html += '<div class="card gold"><h3>' + T('Heute', 'Today') + ' · ' + fmtShort(h.datum || today()) + '</h3>' + heute + (canUps() && !h.abwesenheit ? '<div class="btn-row mt">' + (!tb || tb.status !== 'beendet' ? '<button class="btn ' + (tb ? 'secondary' : '') + '" data-nav="tourstart">▶ ' + T('Tour starten', 'Start tour') + '</button>' : '') + '<button class="btn ' + (tb && tb.status === 'beendet' ? 'ghost' : 'secondary') + '" data-nav="tourende">■ ' + T('Tour beenden', 'End tour') + '</button></div>' + (!tb ? fremdHinweis() : '') : '') + '</div>';
     if (locked && canUps()) {
       const th = tourHeute(b);
-      html += '<div class="card gold"><h3>' + T('Heute', 'Today') + ' · ' + fmtShort(today()) + '</h3>' + (th && th.kmStart
+      html += '<div class="card gold"><h3>' + T('Heute', 'Today') + ' · ' + fmtShort(today()) + '</h3>' + (th && (th.kmStart || th.status === 'gestartet' || th.status === 'beendet')
         ? (th.status === 'beendet' ? '<p style="margin:0">✓ ' + T('Tour beendet', 'Tour finished') + ': <b>' + esc(th.tour || '') + '</b> · 🚐 ' + esc(th.kennzeichen || '') + '</p>'
           : '<p style="margin:0">✓ ' + T('Tour gestartet', 'Tour started') + ': <b>' + esc(th.tour || '') + '</b> · 🚐 ' + esc(th.kennzeichen || '') + ' · ' + fmtKm(th.kmStart) + ' km</p><div class="btn-row mt"><button class="btn" data-nav="tourende">■ ' + T('Tour beenden', 'End tour') + '</button><button class="btn secondary" data-nav="tourstart">' + T('Fahrzeug / km ändern', 'Change vehicle / km') + '</button></div>')
         : '<p class="small muted" style="margin:0 0 8px">' + T('Vor Fahrtbeginn: Fahrzeug wählen und Kilometerstand eintragen.', 'Before driving: choose the vehicle and enter the odometer reading.') + '</p><button class="btn" data-nav="tourstart">▶ ' + T('Tour starten', 'Start tour') + '</button>' + fremdHinweis()) + '</div>';
@@ -201,6 +201,45 @@
     if ($('#rep-card')) $('#rep-card').onclick = () => { try { localStorage.setItem('vip_dmg_status', 'repariert_gemeldet'); } catch (e) { } go('damages'); };
     if ($('#fremd-btn')) $('#fremd-btn').onclick = () => { state.tourModus = 'fremd'; go('tourstart'); };
     $$('[data-rueck]').forEach(bt => bt.onclick = () => A.startDraft({ fahrzeugId: bt.getAttribute('data-rueck'), rueckgabe: true }));
+  }
+
+  /* ---------- ab 1.8.2: Tour für einen Mitarbeiter starten (Management) – er beendet sie später selbst ---------- */
+  async function adminTourSheet(datum, after) {
+    const b = await boot();
+    const ma = (b.mitarbeiter || []).filter(m => ['ups', 'beide'].indexOf(m.gruppe) >= 0);
+    const fzs = (b.fahrzeuge || []).filter(v => !v.status || v.status === 'aktiv' || v.status === 'fremd');
+    const f = { userId: '', fremd: false, firma: (b.fremdFirmen || ['MTL'])[0], tourId: '', tour: '', fahrzeugId: '', kennzeichen: '', fremdFz: false, kmStart: '', startIst: nowHM(), bemerkung: '' };
+    const s = sheet('<div id="ats"></div>');
+    const draw = () => {
+      $('#ats', s.el).innerHTML = '<h2>' + T('Tour für Mitarbeiter starten', 'Start tour for employee') + '</h2><p class="small muted">' + T('Für ', 'For ') + fmtD(datum) + T(' – der Mitarbeiter beendet die Tour später selbst (km Ende mit Foto).', ' – the employee ends the tour later (odometer with photo).') + '</p>' +
+        '<label class="lbl">' + T('Mitarbeiter', 'Employee') + '</label><select id="at-u"><option value="">– ' + T('wählen', 'choose') + ' –</option>' + ma.map(m => '<option value="' + m.id + '" ' + (f.userId === m.id ? 'selected' : '') + '>' + esc(m.name) + '</option>').join('') + '</select>' +
+        '<div class="chips two mt"><button type="button" class="chip ' + (!f.fremd ? 'on' : '') + '" data-at="ups">📦 UPS</button><button type="button" class="chip ' + (f.fremd ? 'on' : '') + '" data-at="fremd">🚚 ' + T('Andere Firma', 'Other company') + '</button></div>' +
+        (f.fremd ? '<label class="lbl">' + T('Firma', 'Company') + '</label><div class="chips">' + (b.fremdFirmen || ['MTL', 'Bock']).map(x => '<button type="button" class="chip ' + (f.firma === x ? 'on' : '') + '" data-atf="' + esc(x) + '">' + esc(x) + '</button>').join('') + '</div><input type="text" id="at-firma" class="mt" value="' + esc(f.firma) + '"><label class="lbl">' + T('Tour-ID', 'Tour ID') + '</label><input type="text" id="at-tid" value="' + esc(f.tourId) + '">'
+          : '<label class="lbl">Tour</label><select id="at-tour"><option value="">–</option>' + (b.touren || []).map(t => '<option ' + (f.tour === t.code ? 'selected' : '') + '>' + esc(t.code) + '</option>').join('') + '</select>') +
+        '<label class="lbl">' + T('Fahrzeug', 'Vehicle') + '</label><select id="at-fz"><option value="">– ' + T('anderes Kennzeichen unten eintragen', 'enter other plate below') + ' –</option>' + fzs.map(v => '<option value="' + v.id + '" ' + (f.fahrzeugId === v.id ? 'selected' : '') + '>' + esc(v.kennzeichen) + (v.status === 'fremd' ? ' (' + T('andere Firma', 'other company') + ')' : '') + '</option>').join('') + '</select>' +
+        (f.fahrzeugId ? '' : '<input type="text" id="at-kz" class="mt" placeholder="' + T('Kennzeichen (optional)', 'Plate (optional)') + '" value="' + esc(f.kennzeichen) + '" autocapitalize="characters">' + (f.fremd ? '<div class="chips mt"><button type="button" class="chip ' + (f.fremdFz ? 'on' : '') + '" id="at-ffz">🚚 ' + T('Fahrzeug der anderen Firma', 'Other company vehicle') + '</button></div>' : '')) +
+        '<div class="row"><div class="grow"><label class="lbl">' + T('km Start (falls bekannt)', 'Odometer start (if known)') + '</label><input type="number" inputmode="numeric" id="at-km" value="' + esc(f.kmStart) + '"></div><div class="grow"><label class="lbl">' + T('Startzeit', 'Start time') + '</label><input type="time" id="at-zeit" value="' + esc(f.startIst) + '"></div></div>' +
+        '<label class="lbl">' + A.t('remark') + '</label><input type="text" id="at-bem" value="' + esc(f.bemerkung) + '">' +
+        '<button class="btn mt" id="at-ok" type="button">▶ ' + T('Tour starten', 'Start tour') + '</button>';
+      const el = id => $('#' + id, s.el);
+      el('at-u').onchange = e => f.userId = e.target.value;
+      $$('[data-at]', s.el).forEach(c => c.onclick = () => { f.fremd = c.getAttribute('data-at') === 'fremd'; draw(); });
+      $$('[data-atf]', s.el).forEach(c => c.onclick = () => { f.firma = c.getAttribute('data-atf'); draw(); });
+      if (el('at-firma')) el('at-firma').oninput = e => f.firma = e.target.value.trim();
+      if (el('at-tid')) el('at-tid').oninput = e => f.tourId = e.target.value.trim();
+      if (el('at-tour')) el('at-tour').onchange = e => f.tour = e.target.value;
+      el('at-fz').onchange = e => { f.fahrzeugId = e.target.value; draw(); };
+      if (el('at-kz')) el('at-kz').oninput = e => f.kennzeichen = e.target.value.trim();
+      if (el('at-ffz')) el('at-ffz').onclick = () => { f.fremdFz = !f.fremdFz; draw(); };
+      el('at-km').oninput = e => f.kmStart = e.target.value; el('at-zeit').oninput = e => f.startIst = e.target.value; el('at-bem').oninput = e => f.bemerkung = e.target.value;
+      el('at-ok').onclick = async () => {
+        if (!f.userId) return toast(T('Bitte Mitarbeiter wählen', 'Choose employee'), true);
+        overlay('…');
+        try { const r = await API.call('adminStartTour', { userId: f.userId, datum, fremd: f.fremd, firma: f.firma, tourId: f.tourId, tour: f.tour, fahrzeugId: f.fahrzeugId, kennzeichen: f.kennzeichen, fremdFahrzeug: f.fremdFz, kmStart: f.kmStart, startIst: f.startIst, bemerkung: f.bemerkung }); hideOverlay(); s.close(); toast('✓ ' + T('Tour gestartet', 'Tour started') + ': ' + (r.tourIst || '')); if (after) after(); }
+        catch (e) { hideOverlay(); toast(errMsg(e), true); }
+      };
+    };
+    draw();
   }
 
   /* ---------- Fremdeinsatz (Tour für eine andere Firma, z. B. MTL, Bock) – ab 1.8.1 als eigene Tour ---------- */
@@ -639,11 +678,12 @@
     html += '<div class="card mt"><h3>' + T('Touren', 'Tours') + '</h3>' + (b.zeilen.map(z => { const r = z.bericht || {}; return '<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row"><span class="badge">' + esc(z.tour) + '</span><b class="grow">' + esc(z.fahrer) + '</b><span class="badge ' + (z.status === 'beendet' ? 'green' : z.status === 'gestartet' ? '' : 'red') + '">' + (z.status === 'fehlt' ? T('keine Meldung', 'missing') : esc(z.status)) + '</span>' + (A.isAdmin() && r.id ? '<button class="btn small ghost" data-tbdel="' + esc(r.id) + '" data-tbname="' + esc(z.fahrer + ' ' + (r.tourIst || z.tour || '')) + '" style="flex:0 0 auto;min-height:32px;padding:2px 10px" title="' + T('Tour löschen', 'Delete tour') + '">🗑</button>' : '') + '</div><div class="small muted">' + esc(r.kennzeichenIst || z.kennzeichenPlan || '–') + ' · ' + esc(r.startIst || z.startPlan || '–') + (r.endeIst ? '–' + esc(r.endeIst) : '') + (r.kmEnde ? ' · ' + esc(r.kmEnde) + ' km' : '') + (r.sauber === 'nein' ? ' · <span class="danger">nicht sauber</span>' : '') + (r.neueSchaeden === 'ja' ? ' · <span class="danger">Schaden: ' + esc(r.schadenHinweis || '') + '</span>' : '') + (r.fahrtenbuch === 'nein' ? ' · <span class="danger">kein Fahrtenbuch</span>' : '') + (r.tankenLiter ? ' · ⛽ ' + esc(r.tankenLiter) + ' l' : '') + '</div>' + (r.abweichungen && r.abweichungen.length ? '<div class="small danger">' + r.abweichungen.map(esc).join('<br>') + '</div>' : '') + (r.bemerkung ? '<div class="small muted">„' + esc(r.bemerkung) + '“</div>' : '') + '</div>'; }).join('') || '<p class="muted small">–</p>') + '</div>';
     if (b.abwesend.length) html += card(T('Abwesend', 'Absent'), b.abwesend.map(a => '<span class="badge grey" style="margin:2px">' + esc(a.name) + ' · ' + esc(a.typText) + '</span>').join(''));
     if (b.parkplatz.length) html += card('Parkplatz', b.parkplatz.map(p => '<span class="badge grey" style="margin:2px">' + esc(p.name) + ': ' + esc(p.code || p.status) + '</span>').join(''));
-    html += '<div class="card"><div class="row wrap"><button class="btn small secondary" id="send">✉︎ ' + T('Bericht jetzt mailen', 'Mail report now') + '</button>' + (b.dienstplanAktiv ? '<button class="btn small ghost" id="imp2">↻ DPL ' + T('einlesen', 'import') + '</button>' : '') + '</div></div></main>';
+    html += '<div class="card"><div class="row wrap">' + (A.isMgmt() ? '<button class="btn small" id="tb-start" type="button">＋ ' + T('Tour für Mitarbeiter starten', 'Start tour for employee') + '</button>' : '') + '<button class="btn small secondary" id="send">✉︎ ' + T('Bericht jetzt mailen', 'Mail report now') + '</button>' + (b.dienstplanAktiv ? '<button class="btn small ghost" id="imp2">↻ DPL ' + T('einlesen', 'import') + '</button>' : '') + '</div></div></main>';
     render(html);
     const imp = async () => { overlay('…'); try { const r = await API.call('importDienstplan', {}); hideOverlay(); toast((Array.isArray(r) ? r.length : 0) + ' ' + T('Datei(en) eingelesen', 'file(s) imported')); viewTagesbericht(datum); } catch (e) { hideOverlay(); toast(errMsg(e), true); } };
     if ($('#imp')) $('#imp').onclick = imp; if ($('#imp2')) $('#imp2').onclick = imp;
     $$('[data-tbdel]').forEach(bt => bt.onclick = async () => { if (!(await confirmDlg(T('Tour wirklich löschen?', 'Really delete this tour?') + '\n' + bt.getAttribute('data-tbname') + '\n' + T('(Tourbericht + km-Einträge von Start/Ende; landet im Papierkorb der Tabelle)', '(tour report + odometer entries; moved to the sheet\'s recycle bin)')))) return; overlay('…'); try { await API.call('adminDeleteTour', { id: bt.getAttribute('data-tbdel') }); hideOverlay(); toast('✓ ' + T('Tour gelöscht', 'Tour deleted')); viewTagesbericht(arg); } catch (e) { hideOverlay(); toast(errMsg(e), true); } });
+    if ($('#tb-start')) $('#tb-start').onclick = () => adminTourSheet(datum, () => viewTagesbericht(arg));
     $('#send').onclick = async () => { overlay('…'); try { const r = await API.call('sendTagesbericht', { datum }); hideOverlay(); toast('✓ ' + r.gesendetAn.length + ' Empfänger'); } catch (e) { hideOverlay(); toast(errMsg(e), true); } };
   }
 
