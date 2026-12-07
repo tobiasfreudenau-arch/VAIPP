@@ -30,6 +30,19 @@
   const errMsg = e => (e && e.message) || 'Fehler';
   // Tour von heute aus dem Startpaket – nur wenn sie wirklich von heute ist (sonst zeigte der Zwischenspeicher am nächsten Morgen noch die Tour von gestern)
   const tourHeute = b => { const t = b && b.tourHeute; return t && t.datum === today() ? t : null; };
+  // ab 1.8.3: Samstags-Ablauf – bei jedem Tourstart Übernahme-Protokoll (Firma/Hof → Fahrer), bei „Tour beenden“ direkt das Rückgabe-Protokoll (Fahrer → Firma/Hof)
+  const saFahrer = b => { const m = ((b && b.mitarbeiter) || []).find(x => x.id === u().id); return !!(m && /samstag/i.test(m.bereich || '')); };
+  const saAblauf = b => dow(today()) === 6 || saFahrer(b);
+  const saRueckOffen = () => {
+    const r = A.lsGet('vip_sa_rueck', null); if (!r || !r.fahrzeugId) return null;
+    // erledigt, wenn das Fahrzeug laut Server nicht mehr dem Fahrer gehört (z. B. Rückgabe von einem anderen Handy) oder der Eintrag älter als 7 Tage ist
+    const fz = ((state.boot && state.boot.fahrzeuge) || []).find(v => v.id === r.fahrzeugId);
+    if ((fz && fz.fahrerId && fz.fahrerId !== u().id) || (r.datum && r.datum < addDays(today(), -7))) { try { localStorage.removeItem('vip_sa_rueck'); } catch (e) { } return null; }
+    return r;
+  };
+  const saRueckKarte = () => { const r = saRueckOffen(); if (!r) return '';
+    return '<div class="card danger"><h3>🔁 ' + T('Rückgabe-Protokoll fehlt (Pflicht)', 'Return protocol missing (required)') + '</h3><p class="small" style="margin:0 0 8px">' + T('Deine Tour vom ' + fmtD(r.datum) + ' ist beendet. Jetzt bitte das Fahrzeug ' + r.kennzeichen + ' mit Protokoll an „Firma / Hof“ zurückgeben (Fotos, km, Tank, Unterschrift).', 'Your tour of ' + fmtD(r.datum) + ' is finished. Now please return ' + r.kennzeichen + ' to “Company / yard” with a protocol (photos, km, fuel, signature).') + '</p><button class="btn" id="sa-rueck">📋 ' + T('Rückgabe', 'Return') + ' ' + esc(r.kennzeichen) + '</button></div>'; };
+  const saRueckStarten = () => { const r = saRueckOffen(); if (r) A.startDraft({ fahrzeugId: r.fahrzeugId, rueckgabe: true, km: r.km || '', saRueck: true }); };
   // Grund abfragen (z. B. km niedriger als letzter Stand) – gibt den Text oder null zurück
   const askGrund = (titel, text) => new Promise(res => {
     const s = sheet('<h2>' + esc(titel) + '</h2><p class="small">' + esc(text) + '</p><label class="lbl">' + T('Grund (Pflicht)', 'Reason (required)') + '</label><textarea id="g-txt" maxlength="300" placeholder="' + T('z. B. Tacho falsch abgelesen, anderes Fahrzeug …', 'e.g. misread, other vehicle …') + '"></textarea><button class="btn mt" id="g-ok">' + T('Mit Grund speichern', 'Save with reason') + '</button><button class="btn ghost mt" id="g-no">' + T('Zurück und km korrigieren', 'Back and correct km') + '</button>');
@@ -174,6 +187,7 @@
     if (NOTI.zeigeFrage()) html += '<div class="card gold" id="noti-card"><h3>🔔 ' + T('Benachrichtigungen einschalten', 'Turn on notifications') + '</h3><p class="small" style="margin:0 0 8px">' + T('Dann meldet sich dein Handy, wenn du ein Übergabeprotokoll bestätigen und unterschreiben musst.', 'Your phone will tell you when you have to confirm and sign a handover protocol.') + '</p><div class="btn-row"><button class="btn small" id="noti-ja">' + T('Einschalten', 'Turn on') + '</button><button class="btn small ghost" id="noti-nein">' + T('Später', 'Later') + '</button></div></div>';
     (b.offeneBestaetigungen || []).forEach(p => { html += '<div class="card danger"><h2>' + A.t('toConfirm') + '</h2><button class="list-item" data-nav="protocol/' + p.id + '"><div class="main"><b>' + esc(p.kennzeichen) + ' · ' + esc(p.nr) + '</b><span>' + fmtDT(p.datum) + ' · ' + esc(p.von) + ' → ' + esc(p.an) + '</span></div><div class="chev">›</div></button></div>'; });
     html += rueckgabeKarte(b);
+    html += saRueckKarte();
     if (nurPark()) html += '<button class="btn big" id="new">⚠️ ' + T('Schaden melden', 'Report damage') + '</button><p class="small muted center" style="margin:6px 0 0">' + T('Schaden am Fahrzeug? Fahrzeug wählen, Fotos machen, Schaden antippen.', 'Damage on a vehicle? Choose vehicle, take photos, tap the damage.') + '</p><div class="gold-line"></div>';
     else html += '<button class="btn big" id="new">＋ ' + A.t('newProtocol') + '</button><div class="gold-line"></div>';
     const tile = (nav, ico, lbl, cnt) => '<button class="tile" data-nav="' + nav + '"><span class="ico">' + ico + '</span>' + lbl + (cnt ? '<span class="cnt badge red">' + cnt + '</span>' : '') + '</button>';
@@ -201,6 +215,7 @@
     if ($('#rep-card')) $('#rep-card').onclick = () => { try { localStorage.setItem('vip_dmg_status', 'repariert_gemeldet'); } catch (e) { } go('damages'); };
     if ($('#fremd-btn')) $('#fremd-btn').onclick = () => { state.tourModus = 'fremd'; go('tourstart'); };
     $$('[data-rueck]').forEach(bt => bt.onclick = () => A.startDraft({ fahrzeugId: bt.getAttribute('data-rueck'), rueckgabe: true }));
+    if ($('#sa-rueck')) $('#sa-rueck').onclick = saRueckStarten;
   }
 
   /* ---------- ab 1.8.2: Tour für einen Mitarbeiter starten (Management) – er beendet sie später selbst ---------- */
@@ -390,7 +405,8 @@
     if (nach && !sel.fz) sel.fz = fremdFz().find(v => v.id === nach.fahrzeugId) || null;
     if (!sel.fz && tb && tb.fahrzeugId) sel.fz = fremdFz().find(v => v.id === tb.fahrzeugId) || null;
     const rueck = b.fremdRueckgabe || [];
-    const protokollFehlt = v => !!v && v.fahrerId !== u().id && ausstehend.indexOf(v.id) < 0 && !(tb && tb.fahrzeugId === v.id);
+    const sa = () => saAblauf(b) && fr.modus !== 'fremd'; // ab 1.8.3: samstags immer Protokoll vor der Tour
+    const protokollFehlt = v => !!v && (sa() ? !A.protHeuteGemacht(v.id) && !(nach && nach.fahrzeugId === v.id) : v.fahrerId !== u().id) && ausstehend.indexOf(v.id) < 0 && !(tb && tb.fahrzeugId === v.id);
     const loadInfo = async () => {
       if (!sel.fz || infoFor === sel.fz.id) return; infoFor = sel.fz.id; info = null; drawInfo();
       try { info = await API.call('kmFahrzeug', { fahrzeugId: sel.fz.id }); } catch (e) { info = null; }
@@ -409,6 +425,7 @@
       let html = topbar(T('Tour starten', 'Start tour'), { back: 'home' }) + '<main>';
       const istFremd = fr.modus === 'fremd';
       if (rueck.length) html += rueckgabeKarte(b);
+      html += saRueckKarte();
       html += card(T('Für wen fährst du heute?', 'Who are you driving for today?'), '<div class="chips two"><button class="chip ' + (!istFremd ? 'on' : '') + '" data-modus="ups">📦 UPS</button><button class="chip ' + (istFremd ? 'on' : '') + '" data-modus="fremd">🚚 ' + T('Andere Firma', 'Other company') + '</button></div>' +
         (istFremd ? '<label class="lbl">' + T('Firma (Pflicht)', 'Company (required)') + '</label><div class="chips">' + (b.fremdFirmen || ['MTL', 'Bock']).map(x => '<button class="chip ' + (fr.firma === x ? 'on' : '') + '" data-firma="' + esc(x) + '">' + esc(x) + '</button>').join('') + '</div><input type="text" id="fr-firma" class="mt" value="' + esc(fr.firma) + '" maxlength="80" placeholder="' + T('andere Firma eintippen', 'type another company') + '">' +
           '<label class="lbl">' + T('Tour-ID (Pflicht)', 'Tour ID (required)') + '</label><input type="text" id="fr-tour" value="' + esc(fr.tourId) + '" maxlength="40" placeholder="' + T('z. B. Tour-Nummer der Firma', 'e.g. the company\'s tour number') + '">' : ''), istFremd && (!fr.firma || !fr.tourId) ? 'gold' : '');
@@ -421,7 +438,7 @@
         '<button type="button" class="btn small secondary mt" id="fzneu">＋ ' + T('Kennzeichen nicht dabei? Neu anlegen', 'Plate missing? Add new') + '</button>' +
         (istFremd ? '<div class="card mt' + (sel.fz && sel.fz.status === 'fremd' ? ' gold' : '') + '"><h3>🚚 ' + T('Fahrzeug der anderen Firma', 'Vehicle of the other company') + '</h3>' + (sel.fz && sel.fz.status === 'fremd' ? '<p style="margin:0 0 6px">✓ <b>' + esc(sel.fz.kennzeichen) + '</b></p>' : '') + '<label class="lbl">' + T('Kennzeichen (Pflicht, genau vom Fahrzeug abschreiben)', 'Plate (required, copy exactly)') + '</label><div class="row" style="gap:6px"><input type="text" id="fr-kz" class="grow" placeholder="L-AB 123" autocapitalize="characters" autocomplete="off"><button type="button" class="btn small" id="fr-kz-ok" style="flex:0 0 auto">' + T('Übernehmen', 'Use') + '</button></div><p class="small muted" style="margin:6px 0 0">' + T('Auch für Fahrzeuge der anderen Firma: Übergabeprotokoll mit Fotos und nach der Tour Rückgabe-Protokoll (Pflicht).', 'Also for the other company\'s vehicles: handover protocol with photos and a return protocol after the tour (required).') + '</p></div>' : ''), sel.fz ? '' : 'gold');
       const fehlt = protokollFehlt(sel.fz);
-      if (fehlt) html += card('2 · ' + T('Übergabeprotokoll (Pflicht)', 'Handover protocol (required)'), '<p style="margin:0 0 6px">🔁 <b>' + esc(sel.fz.kennzeichen) + '</b> ' + T('ist dir noch nicht zugeordnet', 'is not assigned to you yet') + (sel.fz.fahrer ? ' (' + T('zuletzt', 'last') + ': ' + esc(sel.fz.fahrer) + ')' : '') + '.</p><p class="small muted" style="margin:0 0 10px">' + T('Bevor du losfährst, mach bitte das Übergabeprotokoll – danach geht es automatisch hier weiter.', 'Before you drive off, please complete the handover protocol – you will be brought back here afterwards.') + '</p><button class="btn" id="doprot">📋 ' + T('Übergabeprotokoll jetzt machen', 'Do handover protocol now') + '</button>', 'danger');
+      if (fehlt) html += card('2 · ' + T('Übergabeprotokoll (Pflicht)', 'Handover protocol (required)'), (sa() ? '<p style="margin:0 0 6px">📅 <b>' + T('Samstag: vor jeder Tour Übergabeprotokoll', 'Saturday: handover protocol before every tour') + '</b> – ' + esc(sel.fz.kennzeichen) + ' ' + T('von „Firma / Hof“ an dich', 'from “Company / yard” to you') + '</p>' : '') + (sa() ? '<p style="display:none">' : '<p style="margin:0 0 6px">') + '🔁 <b>' + esc(sel.fz.kennzeichen) + '</b> ' + T('ist dir noch nicht zugeordnet', 'is not assigned to you yet') + (sel.fz.fahrer ? ' (' + T('zuletzt', 'last') + ': ' + esc(sel.fz.fahrer) + ')' : '') + '.</p><p class="small muted" style="margin:0 0 10px">' + T('Bevor du losfährst, mach bitte das Übergabeprotokoll – danach geht es automatisch hier weiter.', 'Before you drive off, please complete the handover protocol – you will be brought back here afterwards.') + '</p><button class="btn" id="doprot">📋 ' + T('Übergabeprotokoll jetzt machen', 'Do handover protocol now') + '</button>', 'danger');
       else html += card('2 · ' + T('Kilometerstand (Pflicht)', 'Odometer (required)'), sel.fz ? kmFoto(km, 'ks') + '<div id="kminfo"></div>'
         : '<p class="small muted" style="margin:0">' + T('Bitte zuerst oben das Fahrzeug auswählen – dann wird der Kilometerstand diesem Fahrzeug zugeordnet.', 'Choose the vehicle first – the reading is then assigned to it.') + '</p>', sel.fz && !km.fotoId ? 'gold' : '');
       if (!istFremd) html += card('3 · ' + T('Tour', 'Tour'), (plan.tour ? '<p class="small muted">' + T('Laut Dienstplan', 'Per schedule') + ': <b>' + esc(plan.tour) + '</b> ' + esc(plan.area || '') + '</p>' : '') + '<div class="chips" style="grid-template-columns:repeat(auto-fill,minmax(64px,1fr))">' + tours.map(t => '<button class="chip ' + (sel.tour === t.code ? 'on' : '') + '" data-tour="' + esc(t.code) + '">' + esc(t.code) + '</button>').join('') + '</div>');
@@ -442,8 +459,9 @@
         catch (e) { hideOverlay(); toast(errMsg(e), true); }
       };
       if ($('#fzf')) $('#fzf').oninput = e => { sel.filter = e.target.value; const pos = e.target.selectionStart; draw(); const n = $('#fzf'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) { } };
-      if ($('#doprot')) $('#doprot').onclick = () => { if (sel.fz) fr.fzId = sel.fz.status === 'fremd' ? sel.fz.id : ''; frSave(); A.startDraft({ fahrzeugId: sel.fz.id, zurTour: true }); };
+      if ($('#doprot')) $('#doprot').onclick = () => { if (sel.fz) fr.fzId = sel.fz.status === 'fremd' ? sel.fz.id : ''; frSave(); A.startDraft({ fahrzeugId: sel.fz.id, zurTour: true, saStart: sa() }); };
       $$('[data-rueck]').forEach(bt => bt.onclick = () => A.startDraft({ fahrzeugId: bt.getAttribute('data-rueck'), rueckgabe: true }));
+      if ($('#sa-rueck')) $('#sa-rueck').onclick = saRueckStarten;
       $('#fzneu').onclick = neuesFahrzeug;
       bindKmFoto(km, 'ks', () => sel.fz && sel.fz.id, draw);
       bindYn(chk, draw);
@@ -482,6 +500,7 @@
     const send = async (bestaetigt, kmGrund) => {
       if (!sel.fz) return toast(T('Bitte zuerst das Fahrzeug auswählen', 'Choose the vehicle first'), true);
       if (protokollFehlt(sel.fz)) return toast(T('Bitte zuerst das Übergabeprotokoll machen', 'Please complete the handover protocol first'), true);
+      if (saRueckOffen()) return toast(T('Bitte zuerst das Rückgabe-Protokoll der letzten Tour machen', 'Please do the return protocol of your last tour first'), true);
       if (!bestaetigt && !kmGrund && !(await kmFotoPruefen(km))) return;
       const istFremd = fr.modus === 'fremd';
       if (istFremd && (!fr.firma || fr.firma.length < 2)) return toast(T('Bitte die Firma wählen', 'Choose the company'), true);
@@ -564,6 +583,7 @@
     const fz = (b.fahrzeuge || []).find(v => v.id === tb.fahrzeugId) || null;
     const f = { tour: tb.tourIst || tb.tour || plan.tour || '', kz: tb.kennzeichenIst || tb.kennzeichen || plan.kennzeichen || '', stopps: '', nnKeine: false, nn: [{ betrag: '', art: 'bar' }], bemerkung: '' };
     const istFremd = !!tb.firma; const fremdFzEnde = !!(fz && fz.status === 'fremd'); // ab 1.8.1
+    const saEnde = saAblauf(b) && !istFremd && !fremdFzEnde; // ab 1.8.3: Samstag – Rückgabe direkt im Anschluss
     const km = { km: '', fotoId: '', fotoUrl: '', ocr: null };
     const tourDatum = today(); // Datum mitsenden, damit ein später nachgesendetes Tourende den richtigen Tag trifft
     const nnHint = () => (nnSumme(f.nn, 'bar') > 0 ? nnHinweis() : '') + (nnSumme(f.nn, 'ec') > 0 ? nnEcHinweis() : '');
@@ -584,7 +604,8 @@
       html += card(T('Abschluss (Pflicht)', 'Wrap-up (required)'), (fremdFzEnde ? '' : ynq(f, 'fahrtenbuch', T('Fahrtenbuch ausgefüllt?', 'Logbook filled in?'))) + ynq(f, 'sauber', T('Fahrzeug sauber / Müll entfernt?', 'Vehicle clean / rubbish removed?')) +
         ynq(f, 'neueSchaeden', T('Neue Schäden?', 'New damage?'), { redJa: true, whyJa: T('Was ist passiert? (optional)', 'What happened? (optional)'), hint: '⚠️ ' + T('Freiwillig gemeldete Schäden: nur die Selbstbeteiligung der Versicherung. Schäden, die erst durch unsere Auswertung festgestellt werden: 100 € Strafaufschlag und Abmahnung.', 'Damage reported voluntarily: only the insurance deductible. Damage found later by our checks: €100 penalty and a formal warning.') }));
       html += card('', '<label class="lbl">' + A.t('remark') + '</label><textarea data-f="bemerkung">' + esc(f.bemerkung) + '</textarea>');
-      html += '<button class="btn" id="ok">■ ' + T('Tour beenden & melden', 'End tour & report') + '</button></main>';
+      if (saEnde) html += card('', '<p class="small" style="margin:0">📅 <b>' + T('Samstag', 'Saturday') + ':</b> ' + T('Nach dem Melden geht es direkt weiter mit dem Rückgabe-Protokoll an „Firma / Hof“ (Fotos, Tank, Unterschrift – km werden übernommen).', 'After reporting you continue directly with the return protocol to “Company / yard” (photos, fuel, signature – km are taken over).') + '</p>', 'gold');
+      html += '<button class="btn" id="ok">■ ' + (saEnde ? T('Tour beenden & weiter zur Rückgabe', 'End tour & continue to return') : T('Tour beenden & melden', 'End tour & report')) + '</button></main>';
       render(html); window.scrollTo(0, y);
       $$('[data-f]').forEach(el => el.oninput = () => { f[el.getAttribute('data-f')] = el.value; });
       $$('[data-nnb]').forEach(el => el.oninput = () => { f.nn[Number(el.getAttribute('data-nnb'))].betrag = el.value; const h = $('#nn-hint'); if (h) h.innerHTML = nnHint(); });
@@ -598,6 +619,10 @@
     };
     const submit = async () => {
       if (!(await kmFotoPruefen(km))) return;
+      // ab 1.8.3: Tageskilometer prüfen – über 1.000 km an einem Tag ist ein Tippfehler, über 400 km nur mit Bestätigung
+      const kmS = Number(tb.kmStart) || 0, kmE = Number(km.km) || 0;
+      if (kmS && kmE && kmE - kmS > 1000) return toast(T('Das wären ' + fmtKm(kmE - kmS) + ' km an einem Tag (Start ' + fmtKm(kmS) + ' km) – bitte den Kilometerstand genau vom Tacho abschreiben.', 'That would be ' + fmtKm(kmE - kmS) + ' km in one day (start ' + fmtKm(kmS) + ' km) – please copy the reading exactly.'), true);
+      if (kmS && kmE && kmE < kmS) return toast(T('Der Kilometerstand am Ende ist niedriger als beim Start (' + fmtKm(kmS) + ' km) – bitte prüfen.', 'The end reading is lower than at the start (' + fmtKm(kmS) + ' km) – please check.'), true);
       const posten = f.nnKeine ? [] : f.nn.map(p => ({ betrag: Math.round(nnZahl(p.betrag) * 100) / 100, art: p.art === 'ec' ? 'ec' : 'bar', leer: String(p.betrag).trim() === '' }));
       if (istFremd) { f.nnKeine = true; posten.length = 0; if (String(f.stopps).trim() === '' || isNaN(Number(f.stopps)) || Number(f.stopps) < 0) return toast(T('Bitte die Anzahl Stopps eintragen', 'Enter the number of stops'), true); }
       if (!f.nnKeine && (!posten.length || posten.some(p => p.leer || isNaN(p.betrag) || p.betrag <= 0))) return toast(T('Bitte jeden Nachnahmebetrag eintragen (Bar oder EC) – oder „Keine Nachnahme heute“ wählen', 'Enter each cash amount (cash or card) – or choose “No cash today”'), true);
@@ -611,6 +636,7 @@
         try {
           const r = await API.call('endTour', Object.assign(payload, extra || {}), { timeout: 90000 });
           hideOverlay(); state.boot = null; API.removePendingEndTour(tourDatum);
+          if (saEnde && v) { A.lsSet('vip_sa_rueck', { fahrzeugId: v.id, kennzeichen: v.kennzeichen, datum: tourDatum, km: km.km }); toast('✓ ' + T('Tour gemeldet – jetzt Schritt 2: Rückgabe-Protokoll', 'Tour reported – now step 2: return protocol')); saRueckStarten(); return true; }
           render(topbar(T('Gemeldet', 'Reported')) + '<main><div class="card ok center"><div style="font-size:52px">✓</div><h1>' + T('Tour gemeldet', 'Tour reported') + '</h1><p>' + esc(r.tourIst) + ' · ' + esc(r.kennzeichenIst) + ' · ' + fmtKm(r.kmEnde) + ' km</p>' +
             (r.nachnahmen || (r.nachnahme ? [r.nachnahme] : [])).map(n => n.art === 'ec' ? '<p>💳 EC ' + fmtEur(n.betrag) + ' – ' + T('direkt an UPS, kein Geld abgeben', 'goes directly to UPS, no cash to hand over') + '</p>' : '<p>💶 ' + T('Bar', 'Cash') + ' ' + fmtEur(n.betrag) + ' – ' + (n.status === 'offen' ? T('unterschrieben – bitte übergeben, der Empfänger zeichnet in seiner App gegen', 'signed – please hand over, the receiver countersigns in their app') : T('bestätigt von', 'confirmed by') + ' ' + esc(n.empfaenger)) + '</p>').join('') +
             (r.kmAuffaellig ? '<p class="small danger">' + esc(r.kmAuffaellig) + '</p>' : '') + '</div>' +
@@ -621,9 +647,11 @@
         } catch (e) {
           hideOverlay();
           if (e.code === 'KM_LOW' && !(extra && extra.kmGrund)) { const g = await askGrund(T('Kilometer niedriger als zuletzt', 'Odometer lower than before'), e.message); if (g) return senden(Object.assign({}, extra || {}, { kmGrund: g })); return false; }
+          if (e.code === 'KM_HIGH' && !(extra && extra.kmBestaetigt)) { if (await confirmDlg(e.message + '\n\n' + T('Ist der Kilometerstand ' + fmtKm(km.km) + ' trotzdem richtig?', 'Is ' + fmtKm(km.km) + ' still correct?'))) return senden(Object.assign({}, extra || {}, { kmBestaetigt: true })); return false; }
           // kein Netz / Zeitüberschreitung: Tourende auf dem Handy speichern und automatisch nachsenden
           if (e.code === 'NET' && API.queueEndTour(Object.assign({}, payload, extra || {}))) {
             state.boot = null;
+            if (saEnde && v) { A.lsSet('vip_sa_rueck', { fahrzeugId: v.id, kennzeichen: v.kennzeichen, datum: tourDatum, km: km.km }); toast(T('Kein Netz – Tourende wird nachgesendet. Jetzt das Rückgabe-Protokoll.', 'No signal – tour end will be sent later. Now the return protocol.')); saRueckStarten(); return true; }
             render(topbar(T('Gespeichert', 'Saved')) + '<main><div class="card center"><div style="font-size:52px">📶</div><h1>' + T('Tourende gespeichert', 'Tour end saved') + '</h1><p>' +
               T('Gerade kein Netz. Dein Tourende ist auf dem Handy gespeichert und wird automatisch gesendet, sobald wieder Netz da ist. Bitte die App dafür einmal öffnen, wenn du wieder Empfang hast.', 'No connection right now. Your tour end is saved on the phone and will be sent automatically as soon as you have signal again. Please open the app once when you are back online.') +
               '</p></div><button class="btn ghost mt" data-nav="home">' + A.t('home') + '</button></main>');

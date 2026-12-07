@@ -10,7 +10,7 @@ window.API = (function () {
   async function call(action, payload, opts) {
     opts = opts || {};
     if (!configured()) throw mkErr('CONFIG', 'Backend-Adresse nicht eingetragen (js/config.js).');
-    const body = Object.assign({ action, token: token() }, payload || {});
+    const body = Object.assign({ action, token: token(), appVersion: window.VIP_CONFIG.APP_VERSION }, payload || {});
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), opts.timeout || 60000);
     let res;
@@ -25,6 +25,7 @@ window.API = (function () {
     try { data = await res.json(); } catch (e) { throw mkErr('NET', 'Ungültige Antwort vom Server (' + res.status + ')'); }
     if (!data.ok) {
       if (data.code === 'AUTH') { clearSession(); window.dispatchEvent(new CustomEvent('vip:logout')); }
+      if (data.code === 'UPDATE') window.dispatchEvent(new CustomEvent('vip:update')); // ab 1.8.3: App zu alt → neu laden
       throw mkErr(data.code || 'ERR', data.error || I18N.t('errGeneric'));
     }
     return data.data;

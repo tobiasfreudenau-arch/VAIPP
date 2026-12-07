@@ -1,7 +1,7 @@
 // VIP Freudenau GmbH App – Service Worker
 // Strategie: Dateien sofort aus dem Speicher liefern, im Hintergrund aktualisieren.
 // Bei jeder neuen Version CACHE hochzählen, dann holt sich das Handy alles einmal neu.
-const CACHE = 'vip-app-v1.8.2';
+const CACHE = 'vip-app-v1.8.3';
 const FILES = ['./', './index.html', './css/app.css', './js/config.js', './js/i18n.js', './js/db.js', './js/api.js', './js/img.js', './js/sig.js', './js/sil.js', './js/app.js', './js/modules.js', './manifest.webmanifest', './img/logo.png', './img/logo-viparcel.png', './img/logo-viparking.png', './img/icon-192.png', './img/apple-touch-icon.png'];
 const LATER = ['./js/van3d.js', './img/icon-512.png'];
 
@@ -14,6 +14,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // Backend & fremde Hosts: direkt ins Netz
+  if (url.searchParams.has('nocache')) return; // ab 1.8.3: Versionsprüfung immer frisch aus dem Netz
   const key = url.pathname.endsWith('/') ? './' : e.request;
   e.respondWith(caches.open(CACHE).then(async c => {
     const hit = await c.match(e.request, { ignoreSearch: true }) || (e.request.mode === 'navigate' ? await c.match('./index.html') : null);

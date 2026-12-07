@@ -154,8 +154,28 @@
     if (opts.zurTour) state.draft.zurTour = true;
     if (opts.rueckgabe) state.draft.rueckgabe = true; // ab 1.8.1: Rückgabe eines Fahrzeugs der anderen Firma nach der Tour
     if (opts.nurSchaden) state.draft.nurSchaden = true; // nur Schaden melden, kein ganzes Protokoll
+    if (opts.km) state.draft.km = String(opts.km); // ab 1.8.3: km vom Tourende übernehmen
+    if (opts.saRueck) state.draft.saRueck = true;
+    if (opts.saStart) state.draft.saStart = true; // ab 1.8.3: Samstag – Übernahme von „Firma / Hof“ // ab 1.8.3: Samstags-Rückgabe direkt nach „Tour beenden“
     go('new');
   }
+  // ab 1.8.3: merken, für welches Fahrzeug heute schon ein Protokoll gemacht wurde (Samstag: Pflicht bei jedem Tourstart)
+  // und welche Samstags-Rückgabe noch fehlt
+  const heuteYmd = () => new Date().toLocaleDateString('sv');
+  function lsGet(k, def) { try { return JSON.parse(localStorage.getItem(k) || 'null') || def; } catch (e) { return def; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
+  function protMerken(d) {
+    if (!d || !state.user) return;
+    if (d.fahrzeugId && d.anId === state.user.id) {
+      const p = lsGet('vip_prot_heute', {}); const ids = p.datum === heuteYmd() ? (p.ids || []) : [];
+      if (ids.indexOf(d.fahrzeugId) < 0) ids.push(d.fahrzeugId);
+      lsSet('vip_prot_heute', { datum: heuteYmd(), ids });
+    }
+    if (d.fahrzeugId && d.vonId === state.user.id && d.anId === 'firma') {
+      const r = lsGet('vip_sa_rueck', null); if (r && r.fahrzeugId === d.fahrzeugId) { try { localStorage.removeItem('vip_sa_rueck'); } catch (e) { } }
+    }
+  }
+  function protHeuteGemacht(fzId) { const p = lsGet('vip_prot_heute', {}); return p.datum === heuteYmd() && (p.ids || []).indexOf(fzId) >= 0; }
   async function saveDraft() { if (!state.draft) return; state.draft.updatedAt = new Date().toISOString(); await DB.put('drafts', state.draft); }
 
   const STEPS = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'];
@@ -227,6 +247,7 @@
     else if (lp && lp.anId === state.user.id) { d.vonId = state.user.id; d.anId = ''; }
     else { d.vonId = 'firma'; d.anId = state.user.id; }
     if (d.rueckgabe) { d.vonId = state.user.id; d.anId = 'firma'; d.anlass = 'rueckgabe'; }
+    if (d.saStart && !d.rueckgabe) { if (d.vonId === state.user.id || !d.vonId) d.vonId = 'firma'; d.anId = state.user.id; if (d.vonId === 'firma') d.anlass = 'uebernahme'; }
     if (lp && lp.inventar) { d.inventar = {}; Object.keys(lp.inventar).filter(k => INVENTAR.some(it => it[0] === k)).forEach(k => { d.inventar[k] = { soll: lp.inventar[k].soll, haben: lp.inventar[k].soll, nr: lp.inventar[k].nr || '' }; }); }
     d.bestaetigteSchaeden = [];
     d.step = d.nurSchaden ? 5 : 2; await saveDraft(); viewWizard();
@@ -247,7 +268,13 @@
     $$('[data-anlass]').forEach(c => c.onclick = () => { d.anlass = c.getAttribute('data-anlass'); saveDraft(); stepPeople(); });
     $$('[data-pick]').forEach(g => { const which = g.getAttribute('data-pick'); $$('.chip', g).forEach(c => c.onclick = () => { const v = c.getAttribute('data-val'); if (v === 'pick') pickPerson(which); else { d[which] = v; saveDraft(); stepPeople(); } }); });
     $('#swap').onclick = () => { const x = d.vonId; d.vonId = d.anId; d.anId = x; saveDraft(); stepPeople(); };
-    wizNav(2, () => { if (!d.vonId || !d.anId) return t('personNeeded'); if (d.vonId === d.anId && d.vonId !== 'firma') return t('samePerson'); return null; });
+    wizNav(2, () => {
+      if (!d.vonId || !d.anId) return t('personNeeded');
+      if (d.vonId === d.anId && d.vonId !== 'firma') return t('samePerson');
+      // ab 1.8.3: „Firma / Hof → Firma / Hof“ ist kein Fahrzeugwechsel (nur Management, z. B. Werkstatt)
+      if (d.vonId === 'firma' && d.anId === 'firma' && !isMgmt()) return I18N.lang === 'en' ? '“Company / yard” cannot hand over to “Company / yard” – choose “Me” or a colleague.' : '„Firma / Hof“ kann nicht an „Firma / Hof“ übergeben – bitte „Ich“ oder einen Mitarbeiter wählen.';
+      return null;
+    });
   }
   function pickPerson(which) {
     const d = state.draft; const list = state.boot.mitarbeiter || [];
@@ -539,6 +566,7 @@
       overlay(t('sending'));
       const r = await API.submitFromOutbox(item);
       await DB.del('outbox', d.clientId);
+      protMerken(d);
       state.draft = null; hideOverlay();
       state.boot = null;
       if (zt && !zt.fahrzeugId && r.fahrzeugId) zt.fahrzeugId = r.fahrzeugId;
@@ -546,7 +574,7 @@
       viewDone(r, zt);
     } catch (e) {
       hideOverlay();
-      if (e.code === 'NET' || e.code === 'CONFIG') { state.draft = null; toast(t('queued')); if (zt) { state.tourNach = Object.assign({ ausstehend: true }, zt); go('tourstart'); } else go('home'); }
+      if (e.code === 'NET' || e.code === 'CONFIG') { protMerken(d); state.draft = null; toast(t('queued')); if (zt) { state.tourNach = Object.assign({ ausstehend: true }, zt); go('tourstart'); } else go('home'); }
       else { toast(errMsg(e), true); }
     } finally { API.markBusy(d.clientId, false); }
   }
@@ -754,7 +782,7 @@
       default: return go('home');
     }
   }
-  window.APP = { loadVan3d, preloadVan3d, state, render, topbar, go, toast, overlay, hideOverlay, sheet, confirmDlg, esc, fmtD, fmtDT, t, boot, takePhoto, thumbUrl, userName, isMgmt, isAdmin, protoItem, startDraft, selectVehicle, discardDraft, uuid, bindNav, viewHome, logoFor, CODES, VIEW_LBL, INVENTAR };
+  window.APP = { protHeuteGemacht, lsGet, lsSet, heuteYmd, loadVan3d, preloadVan3d, state, render, topbar, go, toast, overlay, hideOverlay, sheet, confirmDlg, esc, fmtD, fmtDT, t, boot, takePhoto, thumbUrl, userName, isMgmt, isAdmin, protoItem, startDraft, selectVehicle, discardDraft, uuid, bindNav, viewHome, logoFor, CODES, VIEW_LBL, INVENTAR };
   window.addEventListener('hashchange', route);
   window.addEventListener('vip:logout', () => { state.user = null; state.boot = null; go('login'); });
   window.addEventListener('online', () => { if ((location.hash || '#home') === '#home') route(); });
@@ -765,6 +793,35 @@
   });
   API.onProgress(ev => { if (ev.type === 'sent') { toast(t('sent') + ' ' + (ev.result && ev.result.nr || '')); if ((location.hash || '#home') === '#home') route(); } });
   if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').catch(() => { });
+  // ab 1.8.3: Neue App-Version erzwingen – beim Start, beim Zurückholen der App und wenn das Backend „App zu alt“ meldet
+  const verNum = v => String(v || '0').split('.').map(n => parseInt(n, 10) || 0).reduce((a, n) => a * 1000 + n, 0);
+  let updLaeuft = false, updGeprueft = 0;
+  async function appNeuLaden() {
+    if (updLaeuft) return; updLaeuft = true;
+    overlay(I18N.lang === 'en' ? 'Loading new app version …' : 'Neue App-Version wird geladen …');
+    try { if (window.caches) { const keys = await caches.keys(); await Promise.all(keys.map(k => caches.delete(k))); } } catch (e) { }
+    try { if (navigator.serviceWorker) { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } } catch (e) { }
+    location.reload();
+  }
+  async function versionPruefen(sofort) {
+    if (!navigator.onLine || location.protocol.indexOf('http') !== 0) return;
+    if (!sofort && Date.now() - updGeprueft < 5 * 60 * 1000) return;
+    updGeprueft = Date.now();
+    try {
+      const txt = await (await fetch('js/config.js?nocache=' + Date.now(), { cache: 'no-store' })).text();
+      const m = /APP_VERSION:\s*'([\d.]+)'/.exec(txt);
+      if (m && verNum(m[1]) > verNum(window.VIP_CONFIG.APP_VERSION)) {
+        // Schutz vor Endlos-Neuladen, falls der Browser noch kurz alte Dateien liefert
+        let last = {}; try { last = JSON.parse(sessionStorage.getItem('vip_upd') || '{}'); } catch (e) { }
+        if (last.v === m[1] && Date.now() - last.t < 2 * 60 * 1000) return;
+        try { sessionStorage.setItem('vip_upd', JSON.stringify({ v: m[1], t: Date.now() })); } catch (e) { }
+        appNeuLaden();
+      }
+    } catch (e) { }
+  }
+  window.addEventListener('vip:update', appNeuLaden);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') versionPruefen(false); });
+  setTimeout(() => versionPruefen(true), 3000);
   // erst starten, wenn alle Skripte (auch modules.js) geladen sind
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', route, { once: true }); else route();
   if (state.user) setTimeout(() => API.flush(), 1500);
