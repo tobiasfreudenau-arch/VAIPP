@@ -255,3 +255,13 @@ td.kw .occ.full { background: var(--danger-bg); color: #ff8a8e; }
 .kmalert h3 { margin-bottom: 6px; }
 .sec { font-size: 15px; letter-spacing: .04em; text-transform: uppercase; color: var(--gold2); margin: 18px 0 8px; }
 .btn.disabled { opacity: .45; filter: grayscale(.4); }
+
+/* ab 1.9.0: Dokumente zum Unterschreiben – Text hell und gut lesbar wie auf Papier */
+.dok-text { background: #fbfaf6; color: #151515; border-color: var(--gold3); font-size: 15px; line-height: 1.5; }
+.dok-text h1 { color: #151515; font-size: 20px; text-align: center; margin: 4px 0; }
+.dok-text h2 { color: #151515; font-size: 15px; text-align: center; margin: 0 0 12px; }
+.dok-text h3 { color: #151515; font-size: 15px; margin: 12px 0 4px; }
+.dok-text ol { padding-left: 20px; } .dok-text li { margin-bottom: 6px; }
+.dok-text table.person td { padding: 2px 12px 2px 0; } .dok-text table.person td.k { color: #666; }
+.dok-text table.list { border-collapse: collapse; width: 100%; font-size: 13px; } .dok-text table.list th, .dok-text table.list td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; } .dok-text table.list th { background: #efe9d6; }
+.dok-text .small { font-size: 12px; color: #555; }
