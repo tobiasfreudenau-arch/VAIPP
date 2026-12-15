@@ -59,7 +59,7 @@
     let alt = {}; try { alt = JSON.parse(ls(key) || '{}') || {}; } catch (e) { }
     // nur neu melden, wenn sich das Kennzeichen geändert hat oder die letzte Meldung älter als 3 Tage ist
     if (alt.token !== token || Date.now() - (alt.am || 0) > 3 * 24 * 3600 * 1000) {
-      await API.call('pushRegister', { token, geraet: navigator.userAgent, plattform: plattform() }, { timeout: 30000 });
+      await API.call('pushRegister', { fcmToken: token, geraet: navigator.userAgent, plattform: plattform() }, { timeout: 30000 });
       ls(key, JSON.stringify({ token, am: Date.now() }));
     }
     return 'ok';
