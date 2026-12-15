@@ -1,8 +1,8 @@
 // VIP Freudenau GmbH App – Service Worker
 // Strategie: Dateien sofort aus dem Speicher liefern, im Hintergrund aktualisieren.
 // Bei jeder neuen Version CACHE hochzählen, dann holt sich das Handy alles einmal neu.
-const CACHE = 'vip-app-v1.9.0';
-const FILES = ['./', './index.html', './css/app.css', './js/config.js', './js/i18n.js', './js/db.js', './js/api.js', './js/img.js', './js/sig.js', './js/sil.js', './js/app.js', './js/modules.js', './js/dokumente.js', './manifest.webmanifest', './img/logo.png', './img/logo-viparcel.png', './img/logo-viparking.png', './img/icon-192.png', './img/apple-touch-icon.png'];
+const CACHE = 'vip-app-v1.10.0';
+const FILES = ['./', './index.html', './css/app.css', './js/config.js', './js/i18n.js', './js/db.js', './js/api.js', './js/img.js', './js/sig.js', './js/sil.js', './js/app.js', './js/modules.js', './js/dokumente.js', './js/push.js', './manifest.webmanifest', './img/logo.png', './img/logo-viparcel.png', './img/logo-viparking.png', './img/icon-192.png', './img/apple-touch-icon.png'];
 const LATER = ['./js/van3d.js', './img/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -22,6 +22,17 @@ self.addEventListener('fetch', e => {
     if (hit) { e.waitUntil(net); return hit; }
     return (await net) || (await c.match('./index.html')) || Response.error();
   }));
+});
+
+// ab 1.10.0: Push-Nachricht vom Backend (Firebase Cloud Messaging) anzeigen – auch wenn die App geschlossen ist
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (x) { d = { data: { text: e.data ? e.data.text() : '' } }; }
+  const m = d.data || {}, n = d.notification || {};
+  const titel = m.titel || n.title || 'VIP Freudenau GmbH App';
+  const opt = { body: m.text || n.body || '', icon: 'img/icon-192.png', badge: 'img/icon-192.png', data: { url: m.url || '#home' } };
+  if (m.tag) { opt.tag = m.tag; opt.renotify = true; }
+  e.waitUntil(self.registration.showNotification(titel, opt));
 });
 
 // Tipp auf eine Benachrichtigung (z. B. „Protokoll bestätigen“): App öffnen bzw. nach vorne holen und zum Protokoll springen
