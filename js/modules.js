@@ -460,6 +460,12 @@
       if ($('#fr-kz-ok')) $('#fr-kz-ok').onclick = async () => {
         const kz = $('#fr-kz').value.trim(); if (kz.replace(/[^A-Za-z0-9]/g, '').length < 4) return toast(T('Bitte das Kennzeichen eintragen', 'Enter the plate'), true);
         if (!fr.firma || fr.firma.length < 2) return toast(T('Bitte zuerst die Firma wählen', 'Choose the company first'), true);
+        const alle = b.fahrzeuge || [];
+        if (!alle.some(v => norm(v.kennzeichen) === norm(kz))) {
+          const w = await kzVorschlag(kz, alle);
+          if (!w) return;
+          if (w !== 'neu' && w !== 'keine') { sel.fz = w; fr.fzId = w.status === 'fremd' ? w.id : ''; frSave(); Object.assign(km, { km: '', fotoId: '', fotoUrl: '', ocr: null, manuell: false }); return draw(); }
+        }
         overlay('…');
         try { const v = await API.call('fremdFahrzeug', { kennzeichen: kz, firma: fr.firma }); hideOverlay(); state.boot = null; b = await boot(true); sel.fz = (b.fahrzeuge || []).find(x => x.id === v.id) || v; fr.fzId = sel.fz.id; frSave(); Object.assign(km, { km: '', fotoId: '', fotoUrl: '', ocr: null, manuell: false }); draw(); }
         catch (e) { hideOverlay(); toast(errMsg(e), true); }
@@ -486,6 +492,12 @@
         if (!modell) return toast(T('Bitte das Fahrzeugmodell wählen', 'Choose the model'), true);
         const ex = fzList.find(v => norm(v.kennzeichen) === norm(plate));
         if (ex) { s.close(); sel.fz = ex; draw(); return; }
+        if (!trotzdem) {
+          const w = await kzVorschlag(plate, fzList);
+          if (!w) return;
+          if (w !== 'neu' && w !== 'keine') { s.close(); sel.fz = w; sel.filter = ''; Object.assign(km, { km: '', fotoId: '', fotoUrl: '', ocr: null, manuell: false }); draw(); return; }
+          if (w === 'neu') trotzdem = true;
+        }
         overlay('…');
         try {
           const v = await API.call('createVehicle', { kennzeichen: plate, modell, trotzdem: !!trotzdem });
@@ -579,6 +591,31 @@
   }
 
   const norm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9ÄÖÜ]/g, '');
+  // Ähnliche Kennzeichen (Tippfehler): gleiche Zeichen in anderer Reihenfolge (PD-PB 140 ↔ PB-PD 140) oder höchstens ein Zeichen anders/zu viel/vertauscht
+  const kzAehnlich = (a, b) => {
+    a = norm(a); b = norm(b); if (!a || !b || a === b) return false;
+    if (a.length === b.length && a.split('').sort().join('') === b.split('').sort().join('')) return true;
+    if (Math.abs(a.length - b.length) > 1) return false;
+    const d = []; for (let i = 0; i <= a.length; i++) { d[i] = [i]; for (let j = 1; j <= b.length; j++) d[i][j] = i ? 0 : j; }
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+    return d[a.length][b.length] <= 1;
+  };
+  // Vor dem Anlegen eines neuen Fahrzeugs: ähnliche Kennzeichen vorschlagen. Ergebnis: gewähltes Fahrzeug, 'neu' (Fahrer: neues Fahrzeug), 'keine' (nichts Ähnliches) oder null (abgebrochen)
+  const kzVorschlag = (plate, liste) => new Promise(res => {
+    const treffer = (liste || []).filter(v => v.status !== 'archiviert' && kzAehnlich(plate, v.kennzeichen)).slice(0, 6);
+    if (!treffer.length) return res('keine');
+    let fertig = false; const fin = x => { if (fertig) return; fertig = true; s.close(); res(x); };
+    const s = sheet('<h2>🔎 ' + T('Meintest du dieses Fahrzeug?', 'Did you mean this vehicle?') + '</h2><p class="small">' + T('Du hast', 'You entered') + ' <b>' + esc(plate.toUpperCase()) + '</b> ' + T('eingegeben. Es gibt schon ein ähnliches Kennzeichen – bitte antippen, wenn es dieses Fahrzeug ist:', '. A similar plate already exists – tap it if it is this vehicle:') + '</p>' +
+      '<div class="chips mt" style="grid-template-columns:1fr">' + treffer.map(v => '<button class="chip" data-kzv="' + esc(v.id) + '" style="font-size:18px;padding:12px">' + esc(v.kennzeichen) + (v.notiz && v.status === 'fremd' ? ' <span class="small muted">· ' + esc(v.notiz) + '</span>' : '') + '</button>').join('') + '</div>' +
+      '<button class="btn ghost mt" id="kzv-neu">' + T('Nein, neues Fahrzeug', 'No, new vehicle') + '</button>');
+    $$('[data-kzv]', s.el).forEach(bt => bt.onclick = () => fin(treffer.find(v => v.id === bt.getAttribute('data-kzv'))));
+    $('#kzv-neu', s.el).onclick = () => fin('neu');
+    const x = s.el.querySelector('.sheet-x'); if (x) x.onclick = () => fin(null);
+    s.el.addEventListener('click', e => { if (e.target === s.el) fin(null); });
+  });
 
   /* ---------- Tour beenden ---------- */
   /* ---------- Tour beenden: km mit Foto, Stopps, Nachnahme, Fahrtenbuch, Schäden ---------- */
