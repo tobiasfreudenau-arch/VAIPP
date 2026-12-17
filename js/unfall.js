@@ -63,6 +63,7 @@
       '<h3 class="mt">' + T('Unterschrift', 'Signature') + '</h3><div class="sig-box" id="u-sig"></div><div class="row mt"><button class="btn small ghost" id="u-clr">' + T('Löschen', 'Clear') + '</button></div>' +
       '<button class="btn mt" id="u-send">' + T('Verbindlich absenden', 'Send') + '</button></div></main>';
     render(h);
+    document.querySelectorAll('#app input[type=date],#app input[type=time]').forEach(i => i.style.cssText = 'width:100%;min-height:48px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color-scheme:dark');
 
     const read = () => {
       const v = {};
