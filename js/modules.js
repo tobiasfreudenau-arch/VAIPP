@@ -42,7 +42,12 @@
   };
   const saRueckKarte = () => { const r = saRueckOffen(); if (!r) return '';
     return '<div class="card danger"><h3>🔁 ' + T('Rückgabe-Protokoll fehlt (Pflicht)', 'Return protocol missing (required)') + '</h3><p class="small" style="margin:0 0 8px">' + T('Deine Tour vom ' + fmtD(r.datum) + ' ist beendet. Jetzt bitte das Fahrzeug ' + r.kennzeichen + ' mit Protokoll an „Firma / Hof“ zurückgeben (Fotos, km, Tank, Unterschrift).', 'Your tour of ' + fmtD(r.datum) + ' is finished. Now please return ' + r.kennzeichen + ' to “Company / yard” with a protocol (photos, km, fuel, signature).') + '</p><button class="btn" id="sa-rueck">📋 ' + T('Rückgabe', 'Return') + ' ' + esc(r.kennzeichen) + '</button></div>'; };
-  const saRueckStarten = () => { const r = saRueckOffen(); if (r) A.startDraft({ fahrzeugId: r.fahrzeugId, rueckgabe: true, km: r.km || '', saRueck: true }); };
+  const saRueckStarten = () => { const r = saRueckOffen(); if (r) A.startDraft({ fahrzeugId: r.fahrzeugId, rueckgabe: true, km: r.km || '', saRueck: true, schadenErwartet: !!(A.schadenOffen() && A.schadenOffen().fahrzeugId === r.fahrzeugId) }); };
+  // ab 1.13.0: beim Tourende „Neue Schäden: ja“, aber noch nichts gemeldet
+  const schadenKarte = () => { const s = A.schadenOffen(); if (!s) return '';
+    return '<div class="card danger"><h3>⚠️ ' + T('Schaden noch melden', 'Damage not reported yet') + '</h3><p class="small" style="margin:0 0 8px">' + T('Du hast beim Tourende am ' + fmtD(s.datum) + ' „Neue Schäden: ja“ angegeben (', 'At the end of your tour on ' + fmtD(s.datum) + ' you answered “New damage: yes” (') + esc(s.kennzeichen) + T('). Bitte Stelle antippen und Foto machen.', '). Please tap the spot and take a photo.') + '</p><button class="btn" id="sch-jetzt">⚠️ ' + T('Schaden jetzt melden', 'Report damage now') + '</button><button class="btn ghost mt" id="sch-nein">' + T('Doch kein neuer Schaden', 'No new damage after all') + '</button></div>'; };
+  const schadenEntwurf = async () => { const s = A.schadenOffen(); if (!s) return null; return (await DB.all('drafts')).find(d => d.nurSchaden && (d.fahrzeugId || d.autoFahrzeug) === s.fahrzeugId) || null; };
+  const schadenStarten = async () => { const s = A.schadenOffen(); if (!s) return; const d = await schadenEntwurf(); if (d) { state.draft = d; go('new'); } else A.startDraft({ fahrzeugId: s.fahrzeugId, nurSchaden: true }); };
   // Grund abfragen (z. B. km niedriger als letzter Stand) – gibt den Text oder null zurück
   const askGrund = (titel, text) => new Promise(res => {
     const s = sheet('<h2>' + esc(titel) + '</h2><p class="small">' + esc(text) + '</p><label class="lbl">' + T('Grund (Pflicht)', 'Reason (required)') + '</label><textarea id="g-txt" maxlength="300" placeholder="' + T('z. B. Tacho falsch abgelesen, anderes Fahrzeug …', 'e.g. misread, other vehicle …') + '"></textarea><button class="btn mt" id="g-ok">' + T('Mit Grund speichern', 'Save with reason') + '</button><button class="btn ghost mt" id="g-no">' + T('Zurück und km korrigieren', 'Back and correct km') + '</button>');
@@ -183,7 +188,9 @@
     }
     if (mgmt() && b.km && b.km.warnungen) html += '<button class="card danger kmalert" data-nav="kilometer" style="display:block;width:100%;text-align:left"><h3>🛣️ ' + T('Kilometer', 'Mileage') + ': ' + b.km.warnungen + ' ' + T('Fahrzeug' + (b.km.warnungen === 1 ? '' : 'e') + ' kritisch', 'critical') + '</h3>' + b.km.fahrzeuge.map(k => '<div class="small">' + esc(k.kennzeichen) + ' – ' + fmtKm(k.gefahren) + ' / ' + fmtKm(k.limit) + ' km · ' + esc(k.statusText) + (k.prognose != null ? ' (' + T('Prognose', 'forecast') + ' ' + fmtKm(k.prognose) + ')' : '') + '</div>').join('') + (b.km.tausch ? '<div class="small mt"><b>🔁 ' + b.km.tausch + ' ' + T('Tauschvorschlag' + (b.km.tausch === 1 ? '' : 'e') + ' ansehen ›', 'swap suggestion(s) ›') + '</b></div>' : '') + '</button>';
     if (outbox.length) html += '<div class="card gold"><h2>' + A.t('pending') + ' (' + outbox.length + ')</h2><p class="small muted">' + A.t('pendingHint') + '</p></div>';
-    if (draft) html += '<div class="card gold"><h2>' + A.t('draftFound') + '</h2><p class="small muted">' + esc(draft.kennzeichenAnzeige || '–') + ' · ' + A.t('step') + ' ' + (draft.step || 1) + '/8</p><div class="btn-row"><button class="btn" id="cont">' + A.t('continueDraft') + '</button><button class="btn ghost" id="disc">' + A.t('discardDraft') + '</button></div></div>';
+    const schEntwurf = await schadenEntwurf();
+    html += schadenKarte();
+    if (draft && !(schEntwurf && schEntwurf.clientId === draft.clientId)) html += '<div class="card gold"><h2>' + A.t('draftFound') + '</h2><p class="small muted">' + esc(draft.kennzeichenAnzeige || '–') + ' · ' + A.t('step') + ' ' + (draft.step || 1) + '/8</p><div class="btn-row"><button class="btn" id="cont">' + A.t('continueDraft') + '</button><button class="btn ghost" id="disc">' + A.t('discardDraft') + '</button></div></div>';
     if (window.PUSH) html += PUSH.homeKarte(); // ab 1.10.0: echte Push-Nachrichten
     else if (NOTI.zeigeFrage()) html += '<div class="card gold" id="noti-card"><h3>🔔 ' + T('Benachrichtigungen einschalten', 'Turn on notifications') + '</h3><p class="small" style="margin:0 0 8px">' + T('Dann meldet sich dein Handy, wenn du ein Übergabeprotokoll bestätigen und unterschreiben musst.', 'Your phone will tell you when you have to confirm and sign a handover protocol.') + '</p><div class="btn-row"><button class="btn small" id="noti-ja">' + T('Einschalten', 'Turn on') + '</button><button class="btn small ghost" id="noti-nein">' + T('Später', 'Later') + '</button></div></div>';
     (b.offeneBestaetigungen || []).forEach(p => { html += '<div class="card danger"><h2>' + A.t('toConfirm') + '</h2><button class="list-item" data-nav="protocol/' + p.id + '"><div class="main"><b>' + esc(p.kennzeichen) + ' · ' + esc(p.nr) + '</b><span>' + fmtDT(p.datum) + ' · ' + esc(p.von) + ' → ' + esc(p.an) + '</span></div><div class="chev">›</div></button></div>'; });
@@ -216,7 +223,11 @@
     if (!stale) NOTI.melden(b.offeneBestaetigungen, true);
     if (window.PUSH) PUSH.homeBinden();
     $('#new').onclick = async () => { if (draft) { if (!(await confirmDlg(A.t('reallyDiscard')))) return; await A.discardDraft(draft.clientId); } A.startDraft(); };
-    if (draft) { $('#cont').onclick = () => { state.draft = draft; go('new'); }; $('#disc').onclick = async () => { if (await confirmDlg(A.t('reallyDiscard'))) { await A.discardDraft(draft.clientId); home(); } }; }
+    if ($('#sch-jetzt')) {
+      $('#sch-jetzt').onclick = schadenStarten;
+      $('#sch-nein').onclick = async () => { if (!(await confirmDlg(T('Wirklich kein neuer Schaden am Fahrzeug? Später festgestellte Schäden werden dem letzten Fahrer zugeordnet.', 'Really no new damage? Damage found later is assigned to the last driver.')))) return; if (schEntwurf) await A.discardDraft(schEntwurf.clientId); A.schadenErledigt(); home(); };
+    }
+    if (draft && $('#cont')) { $('#cont').onclick = () => { state.draft = draft; go('new'); }; $('#disc').onclick = async () => { if (await confirmDlg(A.t('reallyDiscard'))) { await A.discardDraft(draft.clientId); home(); } }; }
     if ($('#rep-card')) $('#rep-card').onclick = () => { try { localStorage.setItem('vip_dmg_status', 'repariert_gemeldet'); } catch (e) { } go('damages'); };
     if ($('#fremd-btn')) $('#fremd-btn').onclick = () => { state.tourModus = 'fremd'; go('tourstart'); };
     $$('[data-rueck]').forEach(bt => bt.onclick = () => A.startDraft({ fahrzeugId: bt.getAttribute('data-rueck'), rueckgabe: true }));
@@ -343,7 +354,11 @@
     if (!s.fotoId) { toast(T('Bitte den Tacho fotografieren (Pflicht)', 'Please photograph the odometer (required)'), true); return false; }
     if (s.ocrLaeuft) { toast(T('Einen Moment – das Foto wird noch gelesen', 'One moment – still reading the photo'), true); return false; }
     if (!s.km || Number(s.km) <= 0) { toast(T('Bitte den Kilometerstand eintragen', 'Enter the odometer reading'), true); return false; }
-    if (s.ocr && s.ocrOk !== false && Math.abs(Number(s.ocr) - Number(s.km)) > 2) return confirmDlg(T('Auf dem Foto steht ', 'The photo shows ') + fmtKm(s.ocr) + ' km, ' + T('eingetragen ist ', 'you entered ') + fmtKm(s.km) + ' km.\n\n' + T('Ist deine Zahl wirklich exakt richtig? Abweichungen werden gemeldet.', 'Is your number really exact? Differences are reported.'));
+    if (s.ocr && s.ocrOk !== false && s.kmOk !== s.km && Math.abs(Number(s.ocr) - Number(s.km)) > 2) {
+      const w = await A.kmAbweichung(s.ocr, s.km); if (!w) return false; // ab 1.13.0: „Foto zeigt … – übernehmen?“
+      if (w === 'foto') { s.km = String(s.ocr); s.ocrOk = true; s.manuell = false; ['ks', 'ke'].forEach(id => { const i = $('#' + id + '-km'); if (i) i.value = s.km; }); }
+      s.kmOk = s.km;
+    }
     return true;
   };
   // Hinweis für Fahrer: Geld übergeben – der Empfänger bestätigt in SEINER App
@@ -680,13 +695,16 @@
         try {
           const r = await API.call('endTour', Object.assign(payload, extra || {}), { timeout: 90000 });
           hideOverlay(); state.boot = null; API.removePendingEndTour(tourDatum);
+          if (f.neueSchaeden === 'ja' && v) A.schadenMerken(v, tourDatum); else if (v && (A.schadenOffen() || {}).datum === tourDatum) A.schadenErledigt(v.id);
+          // ab 1.13.0: „Neue Schäden: ja“ → Schadenmeldung (Stelle + Foto) direkt öffnen, damit der Schaden dem richtigen Fahrer zugeordnet wird
+          if (f.neueSchaeden === 'ja' && v && !saEnde && !r.rueckgabeNoetig) { toast('✓ ' + T('Tour gemeldet – jetzt bitte den Schaden melden', 'Tour reported – now please report the damage')); schadenStarten(); return true; }
           if (saEnde && v) { A.lsSet('vip_sa_rueck', { fahrzeugId: v.id, kennzeichen: v.kennzeichen, datum: tourDatum, km: km.km }); toast('✓ ' + T('Tour gemeldet – jetzt Schritt 2: Rückgabe-Protokoll', 'Tour reported – now step 2: return protocol')); saRueckStarten(); return true; }
           render(topbar(T('Gemeldet', 'Reported')) + '<main><div class="card ok center"><div style="font-size:52px">✓</div><h1>' + T('Tour gemeldet', 'Tour reported') + '</h1><p>' + esc(r.tourIst) + ' · ' + esc(r.kennzeichenIst) + ' · ' + fmtKm(r.kmEnde) + ' km</p>' +
             (r.nachnahmen || (r.nachnahme ? [r.nachnahme] : [])).map(n => n.art === 'ec' ? '<p>💳 EC ' + fmtEur(n.betrag) + ' – ' + T('direkt an UPS, kein Geld abgeben', 'goes directly to UPS, no cash to hand over') + '</p>' : '<p>💶 ' + T('Bar', 'Cash') + ' ' + fmtEur(n.betrag) + ' – ' + (n.status === 'offen' ? T('unterschrieben – bitte übergeben, der Empfänger zeichnet in seiner App gegen', 'signed – please hand over, the receiver countersigns in their app') : T('bestätigt von', 'confirmed by') + ' ' + esc(n.empfaenger)) + '</p>').join('') +
             (r.kmAuffaellig ? '<p class="small danger">' + esc(r.kmAuffaellig) + '</p>' : '') + '</div>' +
             (f.neueSchaeden === 'ja' && v ? '<button class="btn" id="np">⚠️ ' + T('Schaden jetzt melden (Stelle + Foto)', 'Report the damage now (spot + photo)') + '</button>' : '') + '<button class="btn ghost mt" data-nav="home">' + A.t('home') + '</button></main>');
           if ($('#np')) $('#np').onclick = () => A.startDraft({ fahrzeugId: v.id, nurSchaden: true });
-          if (r.rueckgabeNoetig) { const s = sheet('<h2>🔁 ' + T('Rückgabe-Protokoll (Pflicht)', 'Return protocol (required)') + '</h2><p>' + T('Bitte jetzt das Fahrzeug ', 'Please now return the vehicle ') + '<b>' + esc(r.rueckgabeNoetig.kennzeichen) + '</b>' + T(' mit Protokoll an die Firma zurückgeben (Fotos, km, Unterschrift). Ohne Rückgabe kannst du keine neue Tour starten.', ' to the company with a protocol (photos, km, signature). Without it you cannot start a new tour.') + '</p><button class="btn" id="rg-ok">📋 ' + T('Rückgabe-Protokoll jetzt machen', 'Do the return protocol now') + '</button>'); $('#rg-ok', s.el).onclick = () => { s.close(); A.startDraft({ fahrzeugId: r.rueckgabeNoetig.id, rueckgabe: true }); }; }
+          if (r.rueckgabeNoetig) { const s = sheet('<h2>🔁 ' + T('Rückgabe-Protokoll (Pflicht)', 'Return protocol (required)') + '</h2><p>' + T('Bitte jetzt das Fahrzeug ', 'Please now return the vehicle ') + '<b>' + esc(r.rueckgabeNoetig.kennzeichen) + '</b>' + T(' mit Protokoll an die Firma zurückgeben (Fotos, km, Unterschrift). Ohne Rückgabe kannst du keine neue Tour starten.', ' to the company with a protocol (photos, km, signature). Without it you cannot start a new tour.') + '</p><button class="btn" id="rg-ok">📋 ' + T('Rückgabe-Protokoll jetzt machen', 'Do the return protocol now') + '</button>'); $('#rg-ok', s.el).onclick = () => { s.close(); A.startDraft({ fahrzeugId: r.rueckgabeNoetig.id, rueckgabe: true, schadenErwartet: !!A.schadenOffen() }); }; }
           return true;
         } catch (e) {
           hideOverlay();
@@ -694,7 +712,7 @@
           if (e.code === 'KM_HIGH' && !(extra && extra.kmBestaetigt)) { if (await confirmDlg(e.message + '\n\n' + T('Ist der Kilometerstand ' + fmtKm(km.km) + ' trotzdem richtig?', 'Is ' + fmtKm(km.km) + ' still correct?'))) return senden(Object.assign({}, extra || {}, { kmBestaetigt: true })); return false; }
           // kein Netz / Zeitüberschreitung: Tourende auf dem Handy speichern und automatisch nachsenden
           if (e.code === 'NET' && API.queueEndTour(Object.assign({}, payload, extra || {}))) {
-            state.boot = null;
+            state.boot = null; if (f.neueSchaeden === 'ja' && v) A.schadenMerken(v, tourDatum);
             if (saEnde && v) { A.lsSet('vip_sa_rueck', { fahrzeugId: v.id, kennzeichen: v.kennzeichen, datum: tourDatum, km: km.km }); toast(T('Kein Netz – Tourende wird nachgesendet. Jetzt das Rückgabe-Protokoll.', 'No signal – tour end will be sent later. Now the return protocol.')); saRueckStarten(); return true; }
             render(topbar(T('Gespeichert', 'Saved')) + '<main><div class="card center"><div style="font-size:52px">📶</div><h1>' + T('Tourende gespeichert', 'Tour end saved') + '</h1><p>' +
               T('Gerade kein Netz. Dein Tourende ist auf dem Handy gespeichert und wird automatisch gesendet, sobald wieder Netz da ist. Bitte die App dafür einmal öffnen, wenn du wieder Empfang hast.', 'No connection right now. Your tour end is saved on the phone and will be sent automatically as soon as you have signal again. Please open the app once when you are back online.') +

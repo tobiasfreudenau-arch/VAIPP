@@ -34,6 +34,44 @@
     return { el: bg, close };
   }
   function confirmDlg(msg) { return new Promise(res => { const s = sheet('<p style="font-size:17px">' + esc(msg) + '</p><div class="btn-row mt"><button class="btn ghost" id="c-no">' + t('cancel') + '</button><button class="btn" id="c-yes">OK</button></div>'); $('#c-no', s.el).onclick = () => { s.close(); res(false); }; $('#c-yes', s.el).onclick = () => { s.close(); res(true); }; }); }
+  // ab 1.13.0: Zahl auf dem Tacho-Foto weicht von der Eingabe ab – klar auswählen statt nur „OK“ tippen. Ergebnis: 'foto', 'eigene' oder null (zurück)
+  const kmTxt = n => Number(n).toLocaleString('de-DE');
+  function kmAbweichung(foto, eingabe) {
+    const en = I18N.lang === 'en';
+    return new Promise(res => {
+      const s = sheet('<h2>📷 ' + (en ? 'Photo shows a different reading' : 'Foto zeigt einen anderen Kilometerstand') + '</h2><table class="tbl"><tr><th>' + (en ? 'On the photo' : 'Auf dem Foto') + '</th><td><b style="font-size:20px">' + kmTxt(foto) + ' km</b></td></tr><tr><th>' + (en ? 'You entered' : 'Eingetragen') + '</th><td><b style="font-size:20px">' + kmTxt(eingabe) + ' km</b></td></tr></table>' +
+        '<button class="btn mt" id="ka-foto">✓ ' + kmTxt(foto) + ' km ' + (en ? 'from photo – use it' : 'vom Foto übernehmen') + '</button><button class="btn ghost mt" id="ka-eigen">' + (en ? 'No, ' + kmTxt(eingabe) + ' km is correct' : 'Nein, ' + kmTxt(eingabe) + ' km ist richtig') + '</button><p class="small muted mt">' + (en ? 'Please compare with the odometer (total km, not trip). Differences are reported.' : 'Bitte mit dem Tacho vergleichen (Gesamt-km, nicht Trip). Abweichungen werden gemeldet.') + '</p>');
+      let fertig = false; const fin = v => { if (fertig) return; fertig = true; s.close(); res(v); };
+      $('#ka-foto', s.el).onclick = () => fin('foto'); $('#ka-eigen', s.el).onclick = () => fin('eigene');
+      $('.sheet-x', s.el).onclick = () => fin(null); s.el.addEventListener('click', e => { if (e.target === s.el) fin(null); });
+    });
+  }
+  // Tacho-Foto aus dem Protokoll lesen lassen (wartet, bis das Foto hochgeladen ist). Ergebnis: Zahl, null (nicht erkannt) oder undefined (kein Netz o. Ä.)
+  const ocrLauf = {};
+  function kmVomFoto(localId, fahrzeugId) {
+    if (!ocrLauf[localId]) ocrLauf[localId] = (async () => {
+      for (let i = 0; i < 40; i++) {
+        const p = await DB.get('photos', localId); if (!p) return null;
+        if (p.photoId) { const o = await API.call('kmOcr', { fotoId: p.photoId, fahrzeugId: fahrzeugId || '' }, { timeout: 60000 }); return Number(o && o.km) || null; }
+        if (!navigator.onLine) break;
+        API.flush(p.draftId); await new Promise(r => setTimeout(r, 750));
+      }
+      throw new Error('ocr');
+    })().catch(() => { delete ocrLauf[localId]; return undefined; });
+    return ocrLauf[localId];
+  }
+  async function kmFotoAbgleich(d) {
+    const foto = d.fotos.tacho; const g = d.kmGeprueft;
+    if (g && g.foto === foto && g.km === String(d.km)) return true;
+    overlay(I18N.lang === 'en' ? 'Comparing with the photo …' : 'Kilometerstand wird mit dem Foto verglichen …');
+    const ocr = await Promise.race([kmVomFoto(foto, d.fahrzeugId), new Promise(r => setTimeout(() => r(undefined), 12000))]);
+    hideOverlay();
+    if (!ocr || Math.abs(ocr - Number(d.km)) <= 2) return true; // nicht lesbar / kein Netz: nicht aufhalten – das Backend prüft später noch einmal
+    const w = await kmAbweichung(ocr, d.km); if (!w) return false;
+    if (w === 'foto') d.km = String(ocr);
+    d.kmGeprueft = { foto, km: String(d.km) }; await saveDraft();
+    return true;
+  }
   function topbar(title, opts) {
     opts = opts || {}; logoSrc = logoFor(state.user);
     return '<div class="topbar">' + (opts.back ? '<button class="back" data-nav="' + opts.back + '">‹</button>' : '<img class="logo" src="' + logoSrc + '" alt="">') +
@@ -154,6 +192,7 @@
     if (opts.zurTour) state.draft.zurTour = true;
     if (opts.rueckgabe) state.draft.rueckgabe = true; // ab 1.8.1: Rückgabe eines Fahrzeugs der anderen Firma nach der Tour
     if (opts.nurSchaden) state.draft.nurSchaden = true; // nur Schaden melden, kein ganzes Protokoll
+    if (opts.schadenErwartet) state.draft.schadenErwartet = true; // ab 1.13.0: beim Tourende „Neue Schäden: ja“ angegeben
     if (opts.km) state.draft.km = String(opts.km); // ab 1.8.3: km vom Tourende übernehmen
     if (opts.saRueck) state.draft.saRueck = true;
     if (opts.saStart) state.draft.saStart = true; // ab 1.8.3: Samstag – Übernahme von „Firma / Hof“ // ab 1.8.3: Samstags-Rückgabe direkt nach „Tour beenden“
@@ -166,6 +205,7 @@
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
   function protMerken(d) {
     if (!d || !state.user) return;
+    if (d.fahrzeugId && ((d.neueSchaeden || []).length || d.schadenErwartet)) schadenErledigt(d.fahrzeugId);
     if (d.fahrzeugId && d.anId === state.user.id) {
       const p = lsGet('vip_prot_heute', {}); const ids = p.datum === heuteYmd() ? (p.ids || []) : [];
       if (ids.indexOf(d.fahrzeugId) < 0) ids.push(d.fahrzeugId);
@@ -175,6 +215,10 @@
       const r = lsGet('vip_sa_rueck', null); if (r && r.fahrzeugId === d.fahrzeugId) { try { localStorage.removeItem('vip_sa_rueck'); } catch (e) { } }
     }
   }
+  // ab 1.13.0: beim Tourende „Neue Schäden: ja“ – merken, bis der Schaden gemeldet ist (Karte auf der Startseite)
+  function schadenOffen() { const s = lsGet('vip_schaden_offen', null); return s && state.user && s.userId === state.user.id && s.fahrzeugId ? s : null; }
+  function schadenMerken(v, datum) { if (v && state.user) lsSet('vip_schaden_offen', { userId: state.user.id, fahrzeugId: v.id, kennzeichen: v.kennzeichen, datum }); }
+  function schadenErledigt(fzId) { const s = schadenOffen(); if (s && (!fzId || s.fahrzeugId === fzId)) { try { localStorage.removeItem('vip_schaden_offen'); } catch (e) { } } }
   function protHeuteGemacht(fzId) { const p = lsGet('vip_prot_heute', {}); return p.datum === heuteYmd() && (p.ids || []).indexOf(fzId) >= 0; }
   async function saveDraft() { if (!state.draft) return; state.draft.updatedAt = new Date().toISOString(); await DB.put('drafts', state.draft); }
 
@@ -192,7 +236,7 @@
   function wizNav(step, validate) {
     if (van3dView && step !== 5) { try { van3dView.destroy(); } catch (e) { } van3dView = null; }
     if ($('#w-back')) $('#w-back').onclick = () => { if (van3dView) { try { van3dView.destroy(); } catch (e) { } van3dView = null; } state.draft.step = step - 1; saveDraft(); viewWizard(); };
-    if ($('#w-next')) $('#w-next').onclick = async () => { const err = validate ? await validate() : null; if (err) return toast(err, true); if (van3dView) { try { van3dView.destroy(); } catch (e) { } van3dView = null; } state.draft.step = step + 1; await saveDraft(); viewWizard(); };
+    if ($('#w-next')) $('#w-next').onclick = async () => { const err = validate ? await validate() : null; if (err === false) return; if (err) return toast(err, true); if (van3dView) { try { van3dView.destroy(); } catch (e) { } van3dView = null; } state.draft.step = step + 1; await saveDraft(); viewWizard(); };
   }
 
   async function viewWizard() {
@@ -325,7 +369,7 @@
     const body = '<label class="lbl">' + t('km') + '</label><input type="number" inputmode="numeric" pattern="[0-9]*" id="km" class="huge" value="' + esc(d.km) + '" placeholder="0">' +
       (lp && lp.km !== '' ? '<p class="small muted mt">' + t('lastKm', { km: lp.km, date: fmtD(lp.datum) }) + '</p>' : '') + '<div class="field-error hidden" id="km-warn"></div>' +
       '<div id="km-grund-box" class="hidden"><label class="lbl">' + (I18N.lang === 'en' ? 'Reason (required) – odometers cannot run backwards' : 'Grund (Pflicht) – Kilometer können nicht rückwärts laufen') + '</label><textarea id="km-grund" maxlength="300" placeholder="' + (I18N.lang === 'en' ? 'e.g. last reading was wrong' : 'z. B. letzter Stand war falsch eingetragen') + '">' + esc(d.kmGrund || '') + '</textarea></div>' +
-      '<div class="photo-grid mt" style="grid-template-columns:1fr 1fr">' + await photoTile('tacho', d.fotos.tacho, t('kmPhoto'), true) + '<div class="small muted" style="align-self:center">' + (I18N.lang === 'en' ? 'Required – the reading is checked against the photo.' : 'Pflicht – der Kilometerstand wird mit dem Foto abgeglichen.') + '</div></div>' +
+      '<div class="photo-grid mt" style="grid-template-columns:1fr 1fr">' + await photoTile('tacho', d.fotos.tacho, t('kmPhoto'), true) + '<div class="small muted" style="align-self:center">' + (I18N.lang === 'en' ? 'Required – the reading is checked against the photo.' : 'Pflicht – der Kilometerstand wird mit dem Foto abgeglichen.') + '<div id="km-ocr"></div></div></div>' +
       '<h3 class="mt">' + t('tank') + '</h3><div class="chips five">' + tanks.map(x => '<button class="chip ' + (d.tank === x ? 'on' : '') + '" data-tank="' + x + '">' + x + '</button>').join('') + '</div>' +
       '<h3 class="mt">' + t('conditions') + '</h3><div class="chips">' + conds.map(c => '<button class="chip ' + (d.bedingungen.indexOf(c[0]) >= 0 ? 'on' : '') + '" data-cond="' + c[0] + '">' + t(c[1]) + '</button>').join('') + '</div>';
     render(wizardShell(3, body));
@@ -333,12 +377,27 @@
     const refKm = Math.max(lp && lp.km !== '' ? Number(lp.km) || 0 : 0, Number(d.ctx && d.ctx.fahrzeug && d.ctx.fahrzeug.km) || 0);
     const kmNiedriger = () => { const v = Number(d.km); return !!(refKm && v && v < refKm); };
     const checkKm = () => { const w = $('#km-warn'); if (kmNiedriger()) { w.textContent = t('kmWarn', { km: refKm }); w.classList.remove('hidden'); $('#km-grund-box').classList.remove('hidden'); } else { w.classList.add('hidden'); $('#km-grund-box').classList.add('hidden'); } };
-    kmIn.oninput = () => { d.km = kmIn.value; checkKm(); saveDraft(); }; checkKm();
+    // ab 1.13.0: Zahl vom Foto gleich anzeigen und zum Übernehmen anbieten
+    let ocrKm = null;
+    const zeigeOcr = () => {
+      const el = $('#km-ocr'); if (!el || !ocrKm) return; const en = I18N.lang === 'en';
+      const passt = d.km && Math.abs(ocrKm - Number(d.km)) <= 2;
+      el.innerHTML = passt ? '<p class="ok" style="margin:6px 0 0">✓ ' + (en ? 'matches the photo' : 'stimmt mit dem Foto überein') + '</p>' : '<p style="margin:6px 0">' + (en ? 'Photo shows' : 'Foto zeigt') + ' <b>' + kmTxt(ocrKm) + ' km</b></p><button type="button" class="btn small" id="km-ocr-ja">✓ ' + (en ? 'Use it' : 'Übernehmen') + '</button>';
+      if ($('#km-ocr-ja')) $('#km-ocr-ja').onclick = () => { d.km = String(ocrKm); kmIn.value = d.km; checkKm(); saveDraft(); zeigeOcr(); };
+    };
+    if (d.fotos.tacho) { const foto = d.fotos.tacho; kmVomFoto(foto, d.fahrzeugId).then(n => { if (n && document.body.contains(kmIn) && d.fotos.tacho === foto) { ocrKm = n; zeigeOcr(); } }); }
+    kmIn.oninput = () => { d.km = kmIn.value; checkKm(); saveDraft(); zeigeOcr(); }; checkKm();
     $('#km-grund').oninput = e => { d.kmGrund = e.target.value; saveDraft(); };
     $('[data-photo="tacho"]').onclick = async () => { const id = await takePhoto('tacho'); if (id) { d.fotos.tacho = id; await saveDraft(); stepKm(); } };
     $$('[data-tank]').forEach(c => c.onclick = () => { d.tank = c.getAttribute('data-tank'); $$('[data-tank]').forEach(x => x.classList.toggle('on', x === c)); saveDraft(); });
     $$('[data-cond]').forEach(c => c.onclick = () => { const k = c.getAttribute('data-cond'); const i = d.bedingungen.indexOf(k); if (i >= 0) d.bedingungen.splice(i, 1); else d.bedingungen.push(k); c.classList.toggle('on'); saveDraft(); });
-    wizNav(3, () => (!d.km || !d.fotos.tacho) ? t('kmNeeded') : !d.tank ? t('tankNeeded') : (kmNiedriger() && String(d.kmGrund || '').trim().length < 3) ? (I18N.lang === 'en' ? 'The reading is lower than before – please correct it or give a reason.' : 'Der Kilometerstand ist niedriger als zuletzt – bitte korrigieren oder einen Grund angeben.') : null);
+    const kmFehler = () => (!d.km || !d.fotos.tacho) ? t('kmNeeded') : !d.tank ? t('tankNeeded') : (kmNiedriger() && String(d.kmGrund || '').trim().length < 3) ? (I18N.lang === 'en' ? 'The reading is lower than before – please correct it or give a reason.' : 'Der Kilometerstand ist niedriger als zuletzt – bitte korrigieren oder einen Grund angeben.') : null;
+    wizNav(3, async () => {
+      if (!d.km || !d.fotos.tacho || !d.tank) return kmFehler();
+      if (!(await kmFotoAbgleich(d))) return false;
+      kmIn.value = d.km; checkKm(); zeigeOcr();
+      return kmFehler();
+    });
   }
 
   // --- Schritt 4: Rundgang-Fotos
@@ -408,7 +467,9 @@
     $$('[data-known]').forEach(b => b.onclick = async () => { const id = b.getAttribute('data-known'), st = b.getAttribute('data-st'); let foto = null; if (st === 'repariert') { toast(t('repairPhoto')); foto = await takePhoto('schaden'); if (!foto) return toast(t('repairPhotoNeeded'), true); } const ex = d.bestaetigteSchaeden.find(x => x.schadenId === id); if (ex) { ex.status = st; if (foto) ex.localPhotoId = foto; else if (st === 'vorhanden' && ex.repFoto) delete ex.localPhotoId; ex.repFoto = !!foto; } else d.bestaetigteSchaeden.push(foto ? { schadenId: id, status: st, localPhotoId: foto, repFoto: true } : { schadenId: id, status: st }); await saveDraft(); stepDamages(); });
     $$('[data-rm]').forEach(b => b.onclick = async () => { d.neueSchaeden.splice(Number(b.getAttribute('data-rm')), 1); await saveDraft(); stepDamages(); });
     if (d.nurSchaden) { $('#w-next').onclick = () => sendSchaden(); return; }
-    wizNav(5, () => { const open = known.filter(k => !d.bestaetigteSchaeden.find(b => b.schadenId === k.id)); if (open.length) return t('knownHint') + ' (' + open.length + ' ' + t('unchecked') + ')'; if (d.bestaetigteSchaeden.some(b => b.status === 'repariert' && !b.localPhotoId)) return t('repairPhotoNeeded'); return null; });
+    wizNav(5, async () => { const open = known.filter(k => !d.bestaetigteSchaeden.find(b => b.schadenId === k.id)); if (open.length) return t('knownHint') + ' (' + open.length + ' ' + t('unchecked') + ')'; if (d.bestaetigteSchaeden.some(b => b.status === 'repariert' && !b.localPhotoId)) return t('repairPhotoNeeded');
+      if (d.schadenErwartet && !d.neueSchaeden.length && !(await confirmDlg(I18N.lang === 'en' ? 'At the end of the tour you answered “New damage: yes”, but no new damage is entered here. Continue without new damage?' : 'Du hast beim Tourende „Neue Schäden: ja“ angegeben, aber hier ist kein neuer Schaden eingetragen. Wirklich ohne neuen Schaden weiter?'))) return false;
+      return null; });
   }
   function newDamageSheet(view, x, y, pos3d) {
     const d = state.draft; const n = { ansicht: view, x, y, pos3d: pos3d || null, code: '', groesse: 'mittel', text: '', localPhotoId: '' };
@@ -465,6 +526,7 @@
       const photos = await DB.byIndex('photos', 'draft', d.clientId); const byLocal = {}; photos.forEach(p => byLocal[p.localId] = p);
       const schaeden = d.neueSchaeden.map(n => ({ ansicht: n.ansicht, x: n.x, y: n.y, pos3d: n.pos3d || null, code: n.code, groesse: n.groesse, text: n.text, photoId: (byLocal[n.localPhotoId] || {}).photoId || '' }));
       const r = await API.call('meldeSchaden', { fahrzeugId: d.fahrzeugId, clientId: d.clientId, schaeden }, { timeout: 120000 });
+      schadenErledigt(d.fahrzeugId);
       for (const p of photos) await DB.del('photos', p.localId);
       if (van3dView) { try { van3dView.destroy(); } catch (x) { } van3dView = null; }
       await DB.del('drafts', d.clientId); state.draft = null; state.boot = null; hideOverlay();
@@ -782,7 +844,7 @@
       default: return go('home');
     }
   }
-  window.APP = { protHeuteGemacht, lsGet, lsSet, heuteYmd, loadVan3d, preloadVan3d, state, render, topbar, go, toast, overlay, hideOverlay, sheet, confirmDlg, esc, fmtD, fmtDT, t, boot, takePhoto, thumbUrl, userName, isMgmt, isAdmin, protoItem, startDraft, selectVehicle, discardDraft, uuid, bindNav, viewHome, logoFor, CODES, VIEW_LBL, INVENTAR };
+  window.APP = { kmAbweichung, schadenOffen, schadenMerken, schadenErledigt, protHeuteGemacht, lsGet, lsSet, heuteYmd, loadVan3d, preloadVan3d, state, render, topbar, go, toast, overlay, hideOverlay, sheet, confirmDlg, esc, fmtD, fmtDT, t, boot, takePhoto, thumbUrl, userName, isMgmt, isAdmin, protoItem, startDraft, selectVehicle, discardDraft, uuid, bindNav, viewHome, logoFor, CODES, VIEW_LBL, INVENTAR };
   window.addEventListener('hashchange', route);
   window.addEventListener('vip:logout', () => { state.user = null; state.boot = null; go('login'); });
   window.addEventListener('online', () => { if ((location.hash || '#home') === '#home') route(); });
