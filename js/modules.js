@@ -201,7 +201,7 @@
     else html += '<button class="btn big" id="new">＋ ' + A.t('newProtocol') + '</button><div class="gold-line"></div>';
     const tile = (nav, ico, lbl, cnt) => '<button class="tile" data-nav="' + nav + '"><span class="ico">' + ico + '</span>' + lbl + (cnt ? '<span class="cnt badge red">' + cnt + '</span>' : '') + '</button>';
     const soon = (ico, lbl) => '<button class="tile soon" type="button" aria-disabled="true"><span class="ico">' + ico + '</span>' + lbl + '<span class="soon-badge">' + T('Kommt bald', 'Coming soon') + '</span></button>';
-    if ((b.nachnahmeOffen || []).length) html += '<div class="card danger"><h3>💶 ' + T('Nachnahme noch übergeben', 'Cash still to hand over') + '</h3><p class="small" style="margin:0">' + b.nachnahmeOffen.map(n => fmtD(n.datum) + ': <b>' + fmtEur(n.betrag) + '</b>').join(' · ') + '</p>' + nnHinweis() + '</div>';
+    html += nnOffenKarte(b.nachnahmeOffen || []);
     const zuB = b.nachnahmeZuBestaetigen || [];
     if (mgmt() && b.reparaturenZuBestaetigen) html += '<button class="card gold" id="rep-card" style="display:block;width:100%;text-align:left"><h3>🔧 ' + b.reparaturenZuBestaetigen + ' ' + T(b.reparaturenZuBestaetigen === 1 ? 'Reparatur zu bestätigen' : 'Reparaturen zu bestätigen', 'repair(s) to confirm') + ' ›</h3><p class="small" style="margin:0">' + T('Von Fahrern als repariert gemeldet – bitte prüfen.', 'Reported as repaired by drivers – please check.') + '</p></button>';
     if (zuB.length) html += '<button class="card gold" data-nav="nachnahmen" style="display:block;width:100%;text-align:left"><h3>💶 ' + zuB.length + ' ' + T(zuB.length === 1 ? 'Nachnahme zu bestätigen' : 'Nachnahmen zu bestätigen', 'cash handover(s) to confirm') + ' ›</h3><p class="small" style="margin:0">' + zuB.slice(0, 4).map(n => esc(n.name) + ' ' + fmtEur(n.betrag)).join(' · ') + (zuB.length > 4 ? ' …' : '') + '</p></button>';
@@ -232,6 +232,7 @@
     if ($('#fremd-btn')) $('#fremd-btn').onclick = () => { state.tourModus = 'fremd'; go('tourstart'); };
     $$('[data-rueck]').forEach(bt => bt.onclick = () => A.startDraft({ fahrzeugId: bt.getAttribute('data-rueck'), rueckgabe: true }));
     if ($('#sa-rueck')) $('#sa-rueck').onclick = saRueckStarten;
+    nnOffenBinden(b.nachnahmeOffen || [], () => home());
   }
 
   /* ---------- ab 1.8.2: Tour für einen Mitarbeiter starten (Management) – er beendet sie später selbst ---------- */
@@ -362,20 +363,36 @@
     return true;
   };
   // Hinweis für Fahrer: Geld übergeben – der Empfänger bestätigt in SEINER App
-  const nnHinweis = () => '<p class="small muted" style="margin:6px 0 0">' + T('Beim Absenden unterschreibst du. Gib das Geld an ' + (((state.boot && state.boot.nachnahmeEmpfaengerListe) || []).map(x => x.split(' ')[0]).join(', ') || 'Tobias') + ' – der Empfänger bestätigt den Betrag in seiner App und unterschreibt gegen.', 'You sign when submitting. Hand the cash to ' + (((state.boot && state.boot.nachnahmeEmpfaengerListe) || []).map(x => x.split(' ')[0]).join(', ') || 'Tobias') + ' – the receiver confirms the amount in their app and countersigns.') + '</p>';
+  const nnHinweis = () => '<p class="small muted" style="margin:6px 0 0">' + T('Beim Absenden unterschreibst du und wählst aus, wem du das Geld gibst (' + nnEmpf().map(x => x.split(' ')[0]).join(', ') + '). Diese Person bestätigt den Betrag in ihrer App und unterschreibt gegen.', 'You sign when submitting and choose who you hand the cash to (' + nnEmpf().map(x => x.split(' ')[0]).join(', ') + '). That person confirms the amount in their app and countersigns.') + '</p>';
+  // ab 1.14.0: Empfänger der Bar-Nachnahme (ohne den Fahrer selbst)
+  const nnEmpf = () => (((state.boot && state.boot.nachnahmeEmpfaengerListe) || ['Tobias Freudenau'])).filter(x => x.toLowerCase() !== String(u().name || '').toLowerCase());
+  const nnWahl = (id, aktiv, mitOffen) => '<div class="chips" id="' + id + '" style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr))">' + nnEmpf().map(x => '<button type="button" class="chip' + (aktiv === x ? ' on' : '') + '" data-nnan="' + esc(x) + '">' + esc(x.split(' ')[0]) + '</button>').join('') + (mitOffen ? '<button type="button" class="chip' + (aktiv === '' ? ' on' : '') + '" data-nnan="" style="grid-column:1/-1">⏳ ' + T('Noch nicht abgegeben', 'Not handed over yet') + '</button>' : '') + '</div>';
+  // Rote Karte für den Fahrer: Bar-Nachnahme noch nicht abgerechnet, bis der gewählte Empfänger gegenzeichnet
+  const nnOffenKarte = liste => !liste.length ? '' : '<div class="card danger"><h3>💶 ' + T('Nachnahme noch nicht abgerechnet', 'Cash on delivery not settled yet') + '</h3>' + liste.map(n => '<div style="padding:6px 0;border-bottom:1px solid var(--line)"><div>' + fmtD(n.datum) + (n.tour ? ' · ' + esc(n.tour) : '') + ': <b style="font-size:20px">' + fmtEur(n.betrag) + '</b></div>' +
+    (n.uebergebenAn ? '<p class="small" style="margin:4px 0 0">➡️ ' + T('Übergeben an', 'Handed to') + ' <b>' + esc(n.uebergebenAn) + '</b> – ' + T('wartet auf Gegenzeichnung', 'waiting for countersignature') + '</p><button type="button" class="btn small ghost mt" data-nnwahl="' + esc(n.id) + '">' + T('Anderen Empfänger wählen', 'Choose another receiver') + '</button>'
+      : '<p class="small" style="margin:4px 0 0"><b>' + T('Noch nicht abgegeben.', 'Not handed over yet.') + '</b> ' + T('Wähle aus, wem du das Geld gibst – diese Person zeichnet dann in ihrer App gegen.', 'Choose who you hand the cash to – that person then countersigns in their app.') + '</p><button type="button" class="btn small mt" data-nnwahl="' + esc(n.id) + '">💶 ' + T('Geld übergeben an …', 'Hand cash to …') + '</button>') + '</div>').join('') + '</div>';
+  const nnOffenBinden = (liste, nachher) => $$('[data-nnwahl]').forEach(bt => bt.onclick = () => {
+    const n = liste.find(x => x.id === bt.getAttribute('data-nnwahl')); if (!n) return; let an = n.uebergebenAn || null;
+    const s = sheet('<h3>💶 ' + T('Wem hast du das Geld gegeben?', 'Who did you hand the cash to?') + '</h3><p style="margin:0 0 8px">' + fmtD(n.datum) + ': <b>' + fmtEur(n.betrag) + '</b></p>' + nnWahl('nn-w', an, false) + '<button type="button" class="btn mt" id="nn-w-ok">✓ ' + T('Speichern', 'Save') + '</button>');
+    $$('[data-nnan]', s.el).forEach(c => c.onclick = () => { an = c.getAttribute('data-nnan'); $$('[data-nnan]', s.el).forEach(x => x.classList.toggle('on', x === c)); });
+    $('#nn-w-ok', s.el).onclick = async () => { if (!an) return toast(T('Bitte die Person auswählen', 'Please choose the person'), true); overlay('…'); try { await API.call('nachnahmeUebergeben', { id: n.id, an }); hideOverlay(); s.close(); state.boot = null; toast('✓ ' + T('Gespeichert – ', 'Saved – ') + an.split(' ')[0] + T(' zeichnet in der App gegen', ' countersigns in the app')); nachher && nachher(); } catch (e) { hideOverlay(); toast(errMsg(e), true); } };
+  });
   const nnEcHinweis = () => '<p class="small muted" style="margin:6px 0 0">💳 ' + T('EC-Nachnahmen gehen direkt an UPS – dafür musst du kein Geld abgeben.', 'Card (EC) payments go directly to UPS – no cash to hand over.') + '</p>';
   const nnZahl = v => Number(String(v === undefined || v === null ? '' : v).replace(',', '.'));
   const nnSumme = (liste, art) => Math.round(liste.filter(p => p.art === art).reduce((a, p) => a + (nnZahl(p.betrag) > 0 ? nnZahl(p.betrag) : 0), 0) * 100) / 100;
   // Fahrer unterschreibt die Nachnahme auf seinem eigenen Handy (beim Tourende)
   function nachnahmeFahrerSheet(betrag, onSign) {
     const s = sheet('<h3>💶 ' + T('Bar-Nachnahme unterschreiben', 'Sign cash on delivery') + '</h3><p style="font-size:28px;margin:4px 0 6px"><b>' + fmtEur(betrag) + '</b></p><p class="small muted" style="margin:0 0 8px">' + T('Mit deiner Unterschrift bestätigst du diesen Betrag. Danach übergibst du das Geld – der Empfänger zeichnet in seiner App gegen.', 'With your signature you confirm this amount. Then hand over the cash – the receiver countersigns in their app.') + '</p>' +
+      '<label class="lbl">' + T('Wem gibst du das Geld? (Pflicht)', 'Who do you hand the cash to? (required)') + '</label>' + nnWahl('nn-an', null, true) +
       '<label class="lbl">' + T('Deine Unterschrift', 'Your signature') + '</label><div class="sig-box" id="nn-sf"></div><button type="button" class="btn ghost" id="nn-cf" style="min-height:36px">' + T('Löschen', 'Clear') + '</button>' +
       '<button class="btn mt" id="nn-ok">✓ ' + T('Unterschreiben & Tour melden', 'Sign & report tour') + '</button>');
-    const pf = SIG($('#nn-sf', s.el), {});
+    const pf = SIG($('#nn-sf', s.el), {}); let an = null;
+    $$('[data-nnan]', s.el).forEach(c => c.onclick = () => { an = c.getAttribute('data-nnan'); $$('[data-nnan]', s.el).forEach(x => x.classList.toggle('on', x === c)); });
     $('#nn-cf', s.el).onclick = () => pf.clear();
     $('#nn-ok', s.el).onclick = async () => {
+      if (an === null) return toast(T('Bitte auswählen, wem du das Geld gibst – oder „Noch nicht abgegeben“', 'Choose who gets the cash – or “Not handed over yet”'), true);
       if (pf.isEmpty()) return toast(T('Bitte unterschreiben', 'Please sign'), true);
-      const ok = await onSign(pf.dataUrl()); if (ok !== false) s.close();
+      const ok = await onSign(pf.dataUrl(), an); if (ok !== false) s.close();
     };
   }
   // Empfänger: Erhalt bestätigen und auf dem eigenen Handy unterschreiben
@@ -451,7 +468,7 @@
       html += card(T('Für wen fährst du heute?', 'Who are you driving for today?'), '<div class="chips two"><button class="chip ' + (!istFremd ? 'on' : '') + '" data-modus="ups">📦 UPS</button><button class="chip ' + (istFremd ? 'on' : '') + '" data-modus="fremd">🚚 ' + T('Andere Firma', 'Other company') + '</button></div>' +
         (istFremd ? '<label class="lbl">' + T('Firma (Pflicht)', 'Company (required)') + '</label><div class="chips">' + (b.fremdFirmen || ['MTL', 'Bock']).map(x => '<button class="chip ' + (fr.firma === x ? 'on' : '') + '" data-firma="' + esc(x) + '">' + esc(x) + '</button>').join('') + '</div><input type="text" id="fr-firma" class="mt" value="' + esc(fr.firma) + '" maxlength="80" placeholder="' + T('andere Firma eintippen', 'type another company') + '">' +
           '<label class="lbl">' + T('Tour-ID (Pflicht)', 'Tour ID (required)') + '</label><input type="text" id="fr-tour" value="' + esc(fr.tourId) + '" maxlength="40" placeholder="' + T('z. B. Tour-Nummer der Firma', 'e.g. the company\'s tour number') + '">' : ''), istFremd && (!fr.firma || !fr.tourId) ? 'gold' : '');
-      if (offen.length) html += card('💶 ' + T('Nachnahme noch nicht übergeben', 'Cash not handed over yet'), offen.map(n => '<div style="margin-bottom:6px">' + fmtD(n.datum) + (n.tour ? ' · ' + esc(n.tour) : '') + ': <b style="font-size:20px">' + fmtEur(n.betrag) + '</b></div>').join('') + nnHinweis(), 'danger');
+      html += nnOffenKarte(offen);
       const f = norm(sel.filter);
       const chips = fzList.filter(v => !f || norm(v.kennzeichen).indexOf(f) >= 0).map(v => '<button class="chip ' + (sel.fz && sel.fz.id === v.id ? 'on' : '') + '" data-fz="' + esc(v.id) + '">' + esc(v.kennzeichen) + '</button>').join('');
       html += card('1 · ' + T('Fahrzeug wählen', 'Choose vehicle'), (plan.kennzeichen ? '<p class="small muted">' + T('Laut Dienstplan', 'Per schedule') + ': <b>' + esc(plan.kennzeichen) + '</b></p>' : '') +
@@ -467,6 +484,7 @@
       if (!istFremd) html += card('4 · ' + T('Sicherheits-Check & Ausrüstung (Pflicht)', 'Safety check & equipment (required)'), ynq(chk, 'warnweste', T('Warnweste an?', 'Wearing hi-vis vest?')) + ynq(chk, 'schuhe', T('Arbeitsschuhe an?', 'Wearing safety shoes?')) + ynq(chk, 'uniform', T('Uniform an?', 'Wearing uniform?')) + ynq(chk, 'diad', T('DIAD-Ladegerät dabei?', 'DIAD charger with you?')) + ynq(chk, 'sumup', T('SumUp dabei?', 'SumUp with you?')));
       html += '<button class="btn' + (fehlt ? ' disabled' : '') + '" id="ok">▶ ' + T('Tour starten', 'Start tour') + '</button></main>';
       render(html); window.scrollTo(0, y);
+      nnOffenBinden(offen, async () => { b = await boot(true); draw(); });
       $$('[data-fz]').forEach(c => c.onclick = () => { const v = fzList.find(x => x.id === c.getAttribute('data-fz')); if (!sel.fz || sel.fz.id !== v.id) { sel.fz = v; Object.assign(km, { km: '', fotoId: '', fotoUrl: '', ocr: null, manuell: false }); } draw(); });
       $$('[data-tour]').forEach(c => c.onclick = () => { sel.tour = c.getAttribute('data-tour'); draw(); });
       $$('[data-modus]').forEach(c => c.onclick = () => { fr.modus = c.getAttribute('data-modus'); if (fr.modus === 'ups' && sel.fz && sel.fz.status === 'fremd') { sel.fz = null; fr.fzId = ''; } frSave(); draw(); });
@@ -700,7 +718,7 @@
           if (f.neueSchaeden === 'ja' && v && !saEnde && !r.rueckgabeNoetig) { toast('✓ ' + T('Tour gemeldet – jetzt bitte den Schaden melden', 'Tour reported – now please report the damage')); schadenStarten(); return true; }
           if (saEnde && v) { A.lsSet('vip_sa_rueck', { fahrzeugId: v.id, kennzeichen: v.kennzeichen, datum: tourDatum, km: km.km }); toast('✓ ' + T('Tour gemeldet – jetzt Schritt 2: Rückgabe-Protokoll', 'Tour reported – now step 2: return protocol')); saRueckStarten(); return true; }
           render(topbar(T('Gemeldet', 'Reported')) + '<main><div class="card ok center"><div style="font-size:52px">✓</div><h1>' + T('Tour gemeldet', 'Tour reported') + '</h1><p>' + esc(r.tourIst) + ' · ' + esc(r.kennzeichenIst) + ' · ' + fmtKm(r.kmEnde) + ' km</p>' +
-            (r.nachnahmen || (r.nachnahme ? [r.nachnahme] : [])).map(n => n.art === 'ec' ? '<p>💳 EC ' + fmtEur(n.betrag) + ' – ' + T('direkt an UPS, kein Geld abgeben', 'goes directly to UPS, no cash to hand over') + '</p>' : '<p>💶 ' + T('Bar', 'Cash') + ' ' + fmtEur(n.betrag) + ' – ' + (n.status === 'offen' ? T('unterschrieben – bitte übergeben, der Empfänger zeichnet in seiner App gegen', 'signed – please hand over, the receiver countersigns in their app') : T('bestätigt von', 'confirmed by') + ' ' + esc(n.empfaenger)) + '</p>').join('') +
+            (r.nachnahmen || (r.nachnahme ? [r.nachnahme] : [])).map(n => n.art === 'ec' ? '<p>💳 EC ' + fmtEur(n.betrag) + ' – ' + T('direkt an UPS, kein Geld abgeben', 'goes directly to UPS, no cash to hand over') + '</p>' : '<p>💶 ' + T('Bar', 'Cash') + ' ' + fmtEur(n.betrag) + ' – ' + (n.status === 'offen' ? (n.uebergebenAn ? T('unterschrieben – übergeben an ', 'signed – handed to ') + esc(n.uebergebenAn) + T(', zeichnet in der App gegen', ', countersigns in the app') : '<span class="danger">' + T('noch nicht abgegeben – bitte auf der Startseite auswählen, wem du das Geld gibst', 'not handed over yet – choose on the home screen who gets the cash') + '</span>') : T('bestätigt von', 'confirmed by') + ' ' + esc(n.empfaenger)) + '</p>').join('') +
             (r.kmAuffaellig ? '<p class="small danger">' + esc(r.kmAuffaellig) + '</p>' : '') + '</div>' +
             (f.neueSchaeden === 'ja' && v ? '<button class="btn" id="np">⚠️ ' + T('Schaden jetzt melden (Stelle + Foto)', 'Report the damage now (spot + photo)') + '</button>' : '') + '<button class="btn ghost mt" data-nav="home">' + A.t('home') + '</button></main>');
           if ($('#np')) $('#np').onclick = () => A.startDraft({ fahrzeugId: v.id, nurSchaden: true });
@@ -722,7 +740,7 @@
           toast(errMsg(e), true); return false;
         }
       };
-      if (betragBar > 0) nachnahmeFahrerSheet(betragBar, sig => senden({ sigFahrer: sig }));
+      if (betragBar > 0) nachnahmeFahrerSheet(betragBar, (sig, an) => senden({ sigFahrer: sig, nnUebergabeAn: an }));
       else senden();
     };
     draw();
@@ -743,8 +761,8 @@
     let tag = '';
     r.liste.forEach(n => {
       if (n.datum !== tag) { tag = n.datum; html += '<h2 class="sec">' + fmtShort(n.datum) + '</h2>'; }
-      html += '<div class="card" style="padding:10px 14px"><div class="row" style="align-items:center"><div class="grow"><b>' + esc(n.name) + '</b>' + (n.tour ? ' <span class="small muted">· ' + esc(n.tour) + '</span>' : '') + '<br><span class="small ' + (n.status === 'offen' ? 'danger' : 'muted') + '">' + (n.status === 'offen' ? T('Erhalt noch nicht bestätigt', 'receipt not confirmed yet') : n.status === 'ec' ? '💳 ' + T('EC – direkt an UPS', 'card – directly to UPS') : '✓ ' + T('bestätigt von', 'confirmed by') + ' ' + esc(n.empfaenger) + (n.abgegebenAm ? ' · ' + fmtDT(n.abgegebenAm) : '')) + '</span></div><b style="font-size:18px">' + (n.art === 'ec' ? '💳 ' : '💶 ') + fmtEur(n.betrag) + '</b></div>' +
-        (n.status === 'offen' && n.userId !== u().id ? '<button class="btn mt" data-bnn="' + esc(n.id) + '">✓ ' + T('Geld erhalten – bestätigen', 'Cash received – confirm') + '</button>' : '') + '</div>';
+      html += '<div class="card" style="padding:10px 14px"><div class="row" style="align-items:center"><div class="grow"><b>' + esc(n.name) + '</b>' + (n.tour ? ' <span class="small muted">· ' + esc(n.tour) + '</span>' : '') + '<br><span class="small ' + (n.status === 'offen' ? 'danger' : 'muted') + '">' + (n.status === 'offen' ? (n.uebergebenAn ? T('übergeben an ', 'handed to ') + esc(n.uebergebenAn) + ' – ' + T('noch nicht gegengezeichnet', 'not countersigned yet') : T('noch nicht abgegeben', 'not handed over yet')) : n.status === 'ec' ? '💳 ' + T('EC – direkt an UPS', 'card – directly to UPS') : '✓ ' + T('bestätigt von', 'confirmed by') + ' ' + esc(n.empfaenger) + (n.abgegebenAm ? ' · ' + fmtDT(n.abgegebenAm) : '')) + '</span></div><b style="font-size:18px">' + (n.art === 'ec' ? '💳 ' : '💶 ') + fmtEur(n.betrag) + '</b></div>' +
+        (n.status === 'offen' && n.userId !== u().id && (n.uebergebenAn ? n.uebergebenAn.toLowerCase() === String(u().name || '').toLowerCase() : A.isAdmin()) ? '<button class="btn mt" data-bnn="' + esc(n.id) + '">✓ ' + T('Geld erhalten – bestätigen', 'Cash received – confirm') + '</button>' : '') + '</div>';
     });
     render(html + '</main>');
     $$('[data-bnn]').forEach(c => c.onclick = () => nachnahmeBestaetigen(r.liste.find(x => x.id === c.getAttribute('data-bnn')), () => viewNachnahmen(arg)));
