@@ -219,7 +219,7 @@ table.cal td.off { background: transparent; }
 td.d span { font-size: 14px; }
 td.d.we span { color: var(--muted); }
 td.d.hol { background: rgba(208, 192, 144, .1); } td.d.hol span { color: var(--gold3); }
-td.d.blk { border-color: var(--danger); background: var(--danger-bg); }
+table.cal td.d.blk { border-color: var(--danger); background: var(--danger-bg); }
 td.d.sel { background: var(--gold-dim); border-color: var(--gold); }
 td.d.today span { font-weight: 800; color: var(--gold2); text-decoration: underline; }
 td.d.past { opacity: .5; }
