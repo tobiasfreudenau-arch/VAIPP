@@ -86,8 +86,16 @@ window.API = (function () {
       for (const item of pendingEndTours()) {
         if (!u || item.userId !== u.id) continue;
         try {
-          const r = await call('endTour', item.payload, { timeout: 90000 });
+          // ab 1.13.1: Tacho-Foto, das ohne Netz gespeichert wurde, zuerst hochladen
+          const localId = item.payload.kmFotoLocalId;
+          if (localId && !item.payload.kmFotoId) {
+            const fid = await uploadLocalPhoto(localId);
+            if (fid) { item.payload.kmFotoId = fid; updatePendingEndTour(item); }
+          }
+          const payload = Object.assign({}, item.payload); delete payload.kmFotoLocalId;
+          const r = await call('endTour', payload, { timeout: 90000 });
           removePendingEndTour(item.userId, item.payload.datum);
+          if (localId) DB.del('photos', localId).catch(() => { });
           emit({ type: 'endtour-sent', datum: item.payload.datum, result: r });
         } catch (e) {
           if (e.code === 'NET' || e.code === 'AUTH' || e.code === 'CONFIG') break;
@@ -109,6 +117,15 @@ window.API = (function () {
     const l = pendingEndTours().filter(x => !(x.userId === u.id && x.payload.datum === payload.datum));
     l.push({ userId: u.id, payload: payload, queuedAt: new Date().toISOString() });
     savePendingEndTours(l); return true;
+  }
+  function updatePendingEndTour(item) { savePendingEndTours(pendingEndTours().map(x => (x.userId === item.userId && x.payload.datum === item.payload.datum) ? item : x)); }
+  // ab 1.13.1: lokal gespeichertes Foto (ohne Netz aufgenommen) hochladen → photoId; wirft bei fehlendem Netz (code NET)
+  async function uploadLocalPhoto(localId) {
+    const p = await DB.get('photos', localId).catch(() => null);
+    if (!p) return '';
+    if (p.status === 'uploaded' && p.photoId) return p.photoId;
+    try { const r = await uploadPhoto(p); return r.photoId || ''; }
+    catch (e) { if (e.code === 'NET' || e.code === 'AUTH' || e.code === 'CONFIG') throw e; p.status = 'error'; p.error = e.message; await DB.put('photos', p).catch(() => { }); return ''; }
   }
   function hasPendingEndTour(datum) { const u = user(); return !!u && pendingEndTours().some(x => x.userId === u.id && (!datum || x.payload.datum === datum)); }
 
@@ -147,5 +164,5 @@ window.API = (function () {
   window.addEventListener('online', () => flush());
   setInterval(() => { if (navigator.onLine) flush(); }, 45000);
 
-  return { call, url, token, user, setSession, clearSession, configured, flush, pendingPhotos, onProgress, blobToDataUrl, uploadPhoto, submitFromOutbox, markBusy, queueEndTour, hasPendingEndTour, removePendingEndTour: d => { const u = user(); if (u) removePendingEndTour(u.id, d); }, isUploading: () => uploading };
+  return { call, url, token, user, setSession, clearSession, configured, flush, pendingPhotos, onProgress, blobToDataUrl, uploadPhoto, submitFromOutbox, markBusy, queueEndTour, hasPendingEndTour, uploadLocalPhoto, removePendingEndTour: d => { const u = user(); if (u) removePendingEndTour(u.id, d); }, isUploading: () => uploading };
 })();

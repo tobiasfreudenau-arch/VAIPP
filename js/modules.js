@@ -124,16 +124,29 @@
   const card = (title, inner, cls) => '<div class="card ' + (cls || '') + '">' + (title ? '<h3>' + esc(title) + '</h3>' : '') + inner + '</div>';
 
   /* ---------- Fotos außerhalb des Protokoll-Assistenten (Tour beenden) ---------- */
-  async function photoUpload(typ) {
+  // ab 1.13.1: opts.offline = { draftId } – ohne Netz wird das Foto auf dem Handy gespeichert und später nachgesendet (Tourende)
+  async function photoUpload(typ, opts) {
+    opts = opts || {};
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment'); inp.className = 'file-hidden'; document.body.appendChild(inp);
     const file = await new Promise(res => { inp.onchange = () => res(inp.files[0] || null); inp.click(); });
     inp.remove(); if (!file) return null;
     overlay('…');
+    let full, thumb; const clientPhotoId = A.uuid(); const aufgenommenAm = new Date().toISOString();
     try {
-      const { full, thumb } = await IMG.process(file);
-      const r = await API.call('uploadPhoto', { clientPhotoId: A.uuid(), typ, full: await API.blobToDataUrl(full), thumb: await API.blobToDataUrl(thumb), aufgenommenAm: new Date().toISOString() }, { timeout: 120000 });
+      ({ full, thumb } = await IMG.process(file));
+      const r = await API.call('uploadPhoto', { clientPhotoId, typ, full: await API.blobToDataUrl(full), thumb: await API.blobToDataUrl(thumb), aufgenommenAm }, { timeout: opts.offline ? 60000 : 120000 });
       return { photoId: r.photoId, url: URL.createObjectURL(thumb) };
-    } catch (e) { toast(errMsg(e), true); return null; } finally { hideOverlay(); }
+    } catch (e) {
+      if (opts.offline && e.code === 'NET' && full) {
+        try {
+          const localId = A.uuid();
+          await DB.put('photos', { localId, draftId: opts.offline.draftId, clientPhotoId, typ, fullBlob: full, thumbBlob: thumb, aufgenommenAm, status: 'pending' });
+          toast(T('Kein Netz – Foto ist auf dem Handy gespeichert und wird nachgesendet.', 'No signal – photo saved on the phone, it will be sent later.'));
+          return { photoId: '', localPhotoId: localId, url: URL.createObjectURL(thumb) };
+        } catch (e2) { }
+      }
+      toast(errMsg(e), true); return null;
+    } finally { hideOverlay(); }
   }
 
   /* ---------- Startseite nach Rolle ---------- */
@@ -333,25 +346,27 @@
     $$('[data-ynk]').forEach(c => c.onclick = () => { f[c.getAttribute('data-ynk')] = c.getAttribute('data-v'); redraw(); });
     $$('[data-grund]').forEach(i => i.oninput = () => { f[i.getAttribute('data-grund') + 'Grund'] = i.value; });
   };
-  const kmFoto = (s, id) => '<div class="row" style="gap:12px;align-items:stretch"><div class="photo-tile' + (s.fotoId ? ' done' : ' req') + '" id="' + id + '-foto" style="width:120px;min-height:110px;flex:none">' +
+  const kmFoto = (s, id) => '<div class="row" style="gap:12px;align-items:stretch"><div class="photo-tile' + (s.fotoId || s.fotoLocal ? ' done' : ' req') + '" id="' + id + '-foto" style="width:120px;min-height:110px;flex:none">' +
     (s.fotoUrl ? '<img src="' + s.fotoUrl + '"><span class="redo">' + A.t('retake') + '</span>' : '<span class="ico">📷</span>') + '<div class="cap">' + T('Tacho-Foto', 'Odometer photo') + '</div></div>' +
-    '<div class="grow small" style="align-self:center">' + (s.ocrLaeuft ? '⏳ ' + T('Kilometerstand wird vom Foto gelesen …', 'Reading the odometer from the photo …') : s.ocr ? (s.ocrOk === true ? '✓ ' + T('Vom Foto übernommen', 'Taken from photo') + ': <b>' + fmtKm(s.ocr) + ' km</b>' : s.ocrOk === false ? T('Vorschlag verworfen – bitte den Kilometerstand von Hand eintragen.', 'Suggestion rejected – please type the reading.') : '📷 ' + T('Vorschlag vom Foto', 'Suggestion from photo') + ': <b>' + fmtKm(s.ocr) + ' km</b> – ' + T('stimmt das mit dem Kilometerzähler überein?', 'does it match the odometer?') + '<div class="chips two mt" style="gap:6px"><button type="button" class="chip" id="' + id + '-ocr-ja" style="min-height:40px">✓ ' + T('Ja, übernehmen', 'Yes, use it') + '</button><button type="button" class="chip" id="' + id + '-ocr-nein" style="min-height:40px">✗ ' + T('Nein, selbst eingeben', 'No, type it') + '</button></div>') : s.fotoId ? T('Zahl nicht erkannt – bitte genau abtippen.', 'Not detected – please type it exactly.') : '<b>' + T('Pflicht:', 'Required:') + '</b> ' + T('Tacho fotografieren – die Zahl wird dann automatisch gelesen.', 'Photograph the odometer – the number is read automatically.')) + '</div></div>' +
+    '<div class="grow small" style="align-self:center">' + (s.fotoLocal && !s.fotoId ? '📶 ' + T('Ohne Netz gespeichert – Foto wird nachgesendet. Bitte den Kilometerstand von Hand eintragen.', 'Saved without signal – photo will be sent later. Please type the reading.') : s.ocrLaeuft ? '⏳ ' + T('Kilometerstand wird vom Foto gelesen …', 'Reading the odometer from the photo …') : s.ocr ? (s.ocrOk === true ? '✓ ' + T('Vom Foto übernommen', 'Taken from photo') + ': <b>' + fmtKm(s.ocr) + ' km</b>' : s.ocrOk === false ? T('Vorschlag verworfen – bitte den Kilometerstand von Hand eintragen.', 'Suggestion rejected – please type the reading.') : '📷 ' + T('Vorschlag vom Foto', 'Suggestion from photo') + ': <b>' + fmtKm(s.ocr) + ' km</b> – ' + T('stimmt das mit dem Kilometerzähler überein?', 'does it match the odometer?') + '<div class="chips two mt" style="gap:6px"><button type="button" class="chip" id="' + id + '-ocr-ja" style="min-height:40px">✓ ' + T('Ja, übernehmen', 'Yes, use it') + '</button><button type="button" class="chip" id="' + id + '-ocr-nein" style="min-height:40px">✗ ' + T('Nein, selbst eingeben', 'No, type it') + '</button></div>') : s.fotoId ? T('Zahl nicht erkannt – bitte genau abtippen.', 'Not detected – please type it exactly.') : '<b>' + T('Pflicht:', 'Required:') + '</b> ' + T('Tacho fotografieren – die Zahl wird dann automatisch gelesen.', 'Photograph the odometer – the number is read automatically.')) + '</div></div>' +
     '<input type="number" inputmode="numeric" class="huge mt" id="' + id + '-km" value="' + esc(s.km || '') + '" placeholder="' + T('Kilometerstand (exakt vom Tacho)', 'Odometer (exact)') + '">';
-  const bindKmFoto = (s, id, fzId, redraw) => {
+  const bindKmFoto = (s, id, fzId, redraw, opts) => {
     const inp = $('#' + id + '-km'); if (inp) inp.oninput = () => { s.km = inp.value.replace(/[^\d]/g, ''); s.manuell = true; };
     // Vorschlag aus dem Foto: der Fahrer entscheidet, ob er stimmt
     const oj = $('#' + id + '-ocr-ja'); if (oj) oj.onclick = () => { s.km = String(s.ocr); s.ocrOk = true; s.manuell = false; redraw(); };
     const on = $('#' + id + '-ocr-nein'); if (on) on.onclick = () => { s.ocrOk = false; s.km = ''; redraw(); setTimeout(() => { const i = $('#' + id + '-km'); if (i) i.focus(); }, 50); };
     const tile = $('#' + id + '-foto'); if (!tile) return;
     tile.onclick = async () => {
-      const r = await photoUpload('tacho'); if (!r) return;
-      s.fotoId = r.photoId; s.fotoUrl = r.url; s.ocr = null; s.ocrLaeuft = true; redraw();
+      const r = await photoUpload('tacho', opts && opts.offline ? { offline: opts.offline } : null); if (!r) return;
+      s.fotoId = r.photoId; s.fotoLocal = r.localPhotoId || ''; s.fotoUrl = r.url; s.ocr = null; s.ocrOk = null;
+      if (!s.fotoId) { redraw(); return; } // ab 1.13.1: ohne Netz gespeichert – kein Foto-Abgleich möglich
+      s.ocrLaeuft = true; redraw();
       try { const o = await API.call('kmOcr', { fotoId: r.photoId, fahrzeugId: fzId() || '' }, { timeout: 60000 }); s.ocr = o.km || null; s.ocrOk = null; } catch (e) { }
       s.ocrLaeuft = false; redraw();
     };
   };
   const kmFotoPruefen = async s => {
-    if (!s.fotoId) { toast(T('Bitte den Tacho fotografieren (Pflicht)', 'Please photograph the odometer (required)'), true); return false; }
+    if (!s.fotoId && !s.fotoLocal) { toast(T('Bitte den Tacho fotografieren (Pflicht)', 'Please photograph the odometer (required)'), true); return false; }
     if (s.ocrLaeuft) { toast(T('Einen Moment – das Foto wird noch gelesen', 'One moment – still reading the photo'), true); return false; }
     if (!s.km || Number(s.km) <= 0) { toast(T('Bitte den Kilometerstand eintragen', 'Enter the odometer reading'), true); return false; }
     if (s.ocr && s.ocrOk !== false && s.kmOk !== s.km && Math.abs(Number(s.ocr) - Number(s.km)) > 2) {
@@ -643,7 +658,7 @@
     const f = { tour: tb.tourIst || tb.tour || plan.tour || '', kz: tb.kennzeichenIst || tb.kennzeichen || plan.kennzeichen || '', stopps: '', nnKeine: false, nn: [{ betrag: '', art: 'bar' }], bemerkung: '' };
     const istFremd = !!tb.firma; const fremdFzEnde = !!(fz && fz.status === 'fremd'); // ab 1.8.1
     const saEnde = saAblauf(b) && !istFremd && !fremdFzEnde; // ab 1.8.3: Samstag – Rückgabe direkt im Anschluss
-    const km = { km: '', fotoId: '', fotoUrl: '', ocr: null };
+    const km = { km: '', fotoId: '', fotoLocal: '', fotoUrl: '', ocr: null };
     const tourDatum = today(); // Datum mitsenden, damit ein später nachgesendetes Tourende den richtigen Tag trifft
     const nnHint = () => (nnSumme(f.nn, 'bar') > 0 ? nnHinweis() : '') + (nnSumme(f.nn, 'ec') > 0 ? nnEcHinweis() : '');
     const draw = () => {
@@ -651,7 +666,7 @@
       let html = topbar(T('Tour beenden', 'End tour'), { back: 'home' }) + '<main>';
       html += card(T('Tour & Fahrzeug', 'Tour & vehicle'), fz ? '<p style="margin:0;font-size:18px"><b>' + esc(f.tour || '–') + '</b> · 🚐 ' + esc(fz.kennzeichen) + (tb.kmStart ? '<span class="small muted"> · Start ' + fmtKm(tb.kmStart) + ' km</span>' : '') + '</p>'
         : '<div class="row"><div class="grow"><label class="lbl">Tour</label><select data-f="tour">' + (b.touren || []).map(t => '<option value="' + esc(t.code) + '" ' + (f.tour === t.code ? 'selected' : '') + '>' + esc(t.code) + '</option>').join('') + '</select></div><div class="grow"><label class="lbl">' + A.t('plate') + '</label><input type="text" data-f="kz" value="' + esc(f.kz) + '" autocapitalize="characters"></div></div>');
-      html += card(T('Kilometerstand Ende (Pflicht)', 'Odometer at end (required)'), kmFoto(km, 'ke'), !km.fotoId ? 'gold' : '');
+      html += card(T('Kilometerstand Ende (Pflicht)', 'Odometer at end (required)'), kmFoto(km, 'ke'), !km.fotoId && !km.fotoLocal ? 'gold' : '');
       if (istFremd) html += card(T('Stopps (Pflicht)', 'Stops (required)'), '<label class="lbl">' + T('Anzahl Stopps', 'Number of stops') + '</label><input type="number" inputmode="numeric" min="0" data-f="stopps" value="' + esc(f.stopps) + '" placeholder="0">' + (fremdFzEnde ? '<p class="small danger" style="margin:8px 0 0">🔁 ' + T('Danach direkt das Rückgabe-Protokoll für ', 'Afterwards do the return protocol for ') + '<b>' + esc(fz.kennzeichen) + '</b> ' + T('machen (Pflicht).', '(required).') + '</p>' : ''), f.stopps === '' ? 'gold' : '');
       if (!istFremd) html += card(T('Nachnahme (Pflicht)', 'Cash on delivery (required)'), (f.nnKeine ? '' :
         f.nn.map((p, i) => '<label class="lbl">' + T('Nachnahme', 'Cash on delivery') + (f.nn.length > 1 ? ' ' + (i + 1) : '') + ' (€)</label><div class="row" style="gap:6px;align-items:center"><input type="text" inputmode="decimal" class="grow" data-nnb="' + i + '" value="' + esc(p.betrag) + '" placeholder="0,00">' +
@@ -672,7 +687,7 @@
       $$('[data-nnrm]').forEach(el => el.onclick = () => { f.nn.splice(Number(el.getAttribute('data-nnrm')), 1); draw(); });
       if ($('#nnplus')) $('#nnplus').onclick = () => { f.nn.push({ betrag: '', art: 'bar' }); draw(); const l = $$('[data-nnb]'); if (l.length) l[l.length - 1].focus(); };
       if ($('#nn0')) $('#nn0').onclick = () => { f.nnKeine = !f.nnKeine; if (!f.nnKeine && !f.nn.length) f.nn = [{ betrag: '', art: 'bar' }]; draw(); };
-      bindKmFoto(km, 'ke', () => fz ? fz.id : ((b.fahrzeuge || []).find(v => norm(v.kennzeichen) === norm(f.kz)) || {}).id, draw);
+      bindKmFoto(km, 'ke', () => fz ? fz.id : ((b.fahrzeuge || []).find(v => norm(v.kennzeichen) === norm(f.kz)) || {}).id, draw, { offline: { draftId: 'endtour:' + tourDatum } }); // ab 1.13.1: Tacho-Foto auch ohne Netz
       bindYn(f, draw);
       $('#ok').onclick = submit;
     };
@@ -688,13 +703,19 @@
       const betragBar = nnSumme(posten, 'bar'), betrag = Math.round(posten.reduce((a, p) => a + p.betrag, 0) * 100) / 100;
       if ((!f.fahrtenbuch && !fremdFzEnde) || !f.sauber || !f.neueSchaeden) return toast(T('Bitte alle Ja/Nein-Fragen beantworten', 'Please answer all yes/no questions'), true);
       const v = fz || (b.fahrzeuge || []).find(x => norm(x.kennzeichen) === norm(f.kz));
-      const payload = { datum: tourDatum, tour: f.tour, kennzeichen: f.kz, fahrzeugId: v ? v.id : '', kmEnde: Number(km.km), kmFotoId: km.fotoId, nachnahme: betrag, nachnahmen: posten.map(p => ({ betrag: p.betrag, art: p.art })),
+      const payload = { datum: tourDatum, tour: f.tour, kennzeichen: f.kz, fahrzeugId: v ? v.id : '', kmEnde: Number(km.km), kmFotoId: km.fotoId, kmFotoLocalId: km.fotoId ? '' : km.fotoLocal, nachnahme: betrag, nachnahmen: posten.map(p => ({ betrag: p.betrag, art: p.art })),
         fahrtenbuch: fremdFzEnde ? '' : f.fahrtenbuch, fahrtenbuchGrund: f.fahrtenbuchGrund || '', stopps: istFremd ? Number(f.stopps) : '', sauber: f.sauber, sauberGrund: f.sauberGrund || '', neueSchaeden: f.neueSchaeden, schadenGrund: f.neueSchaedenGrund || '', bemerkung: f.bemerkung };
       const senden = async extra => {
         overlay('…');
         try {
-          const r = await API.call('endTour', Object.assign(payload, extra || {}), { timeout: 90000 });
-          hideOverlay(); state.boot = null; API.removePendingEndTour(tourDatum);
+          // ab 1.13.1: Tacho-Foto wurde ohne Netz gespeichert – erst nachladen; geht das nicht, Tourende in die Warteschlange
+          if (!payload.kmFotoId && payload.kmFotoLocalId) {
+            const fid = await API.uploadLocalPhoto(payload.kmFotoLocalId);
+            if (fid) { payload.kmFotoId = fid; km.fotoId = fid; payload.kmFotoLocalId = ''; }
+          }
+          const sendPayload = Object.assign({}, payload, extra || {}); delete sendPayload.kmFotoLocalId;
+          const r = await API.call('endTour', sendPayload, { timeout: 90000 });
+          hideOverlay(); state.boot = null; API.removePendingEndTour(tourDatum); if (km.fotoLocal) DB.del('photos', km.fotoLocal).catch(() => { });
           if (f.neueSchaeden === 'ja' && v) A.schadenMerken(v, tourDatum); else if (v && (A.schadenOffen() || {}).datum === tourDatum) A.schadenErledigt(v.id);
           // ab 1.13.0: „Neue Schäden: ja“ → Schadenmeldung (Stelle + Foto) direkt öffnen, damit der Schaden dem richtigen Fahrer zugeordnet wird
           if (f.neueSchaeden === 'ja' && v && !saEnde && !r.rueckgabeNoetig) { toast('✓ ' + T('Tour gemeldet – jetzt bitte den Schaden melden', 'Tour reported – now please report the damage')); schadenStarten(); return true; }
